@@ -39,7 +39,9 @@ export async function fetchAllActivitiesInRange(params: {
   while (true) {
     let query = sb
       .from("activities")
-      .select("id, agent_id, category, payload, numeric_value, tehran_date, jalali_date, tehran_time, created_at")
+      .select(
+        "id, agent_id, category, payload, numeric_value, tehran_date, jalali_date, tehran_time, created_at"
+      )
       .gte("tehran_date", params.startDate)
       .lte("tehran_date", params.endDate)
       .order("created_at", { ascending: false })
@@ -106,6 +108,11 @@ export interface CallListEntryRecord {
   jalali_date: string;
   tehran_time: string;
   created_at: string;
+  is_called: boolean;
+  call_category: string | null;
+  call_topic: string | null;
+  call_duration: string | null;
+  activity_id: string | null;
 }
 
 export async function fetchAllCallListEntriesInRange(params: {
@@ -121,7 +128,9 @@ export async function fetchAllCallListEntriesInRange(params: {
   while (true) {
     let query = sb
       .from("call_list_entries")
-      .select("id, agent_id, customer_name, phone_number, plan_note, tehran_date, jalali_date, tehran_time, created_at")
+      .select(
+        "id, agent_id, customer_name, phone_number, plan_note, tehran_date, jalali_date, tehran_time, created_at, is_called, call_category, call_topic, call_duration, activity_id"
+      )
       .gte("tehran_date", params.startDate)
       .lte("tehran_date", params.endDate)
       .order("created_at", { ascending: false })
