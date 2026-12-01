@@ -2,13 +2,14 @@
 
 import React, { useState } from "react";
 import { X, Save } from "lucide-react";
-import { ActivityRecord, CATEGORY_MAP } from "@/lib/scoring";
+import { ActivityCategory, ActivityRecord, CATEGORY_MAP } from "@/lib/scoring";
 import {
   ACCOUNT_CHECK_PAGES,
   CALL_DURATIONS,
   CALL_TOPICS,
   GOFTINO_STATUS_OPTIONS,
   GOFTINO_TOPICS,
+  KYC_STATUS_OPTIONS,
   PORTFOLIO_TRADE_TYPES,
 } from "@/lib/form-options";
 import { formatCapitalMillions, normalizeDigits } from "@/lib/jalali";
@@ -20,6 +21,7 @@ interface ActivityEditModalProps {
 }
 
 export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditModalProps) {
+  const [category, setCategory] = useState<ActivityCategory>(activity.category);
   const [payload, setPayload] = useState<Record<string, string>>({ ...(activity.payload || {}) });
   const [numericValue, setNumericValue] = useState<string>(String(activity.numeric_value ?? 1));
   const [jalaliDate, setJalaliDate] = useState<string>(activity.jalali_date);
@@ -29,16 +31,20 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
 
   const setField = (k: string, v: string) => setPayload((p) => ({ ...p, [k]: v }));
 
+  const isCallCategory =
+    category === "call_success" || category === "call_followup" || category === "call_failed";
+
   const handleSave = async () => {
     setSaving(true);
     setError("");
     try {
       const body: Record<string, unknown> = {
+        category,
         payload,
         jalali_date: jalaliDate,
         tehran_time: tehranTime,
       };
-      if (activity.category === "capital") {
+      if (category === "capital") {
         const num = Number(normalizeDigits(numericValue));
         body.numeric_value = num;
         body.payload = { ...payload, amount_millions: String(num) };
@@ -46,7 +52,11 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
 
       const res = await fetch(`/api/activities/${activity.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "x-panel-scope": "admin",
+        },
         body: JSON.stringify(body),
       });
       const data = await res.json();
@@ -71,7 +81,7 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
       <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-4 flex items-center justify-between border-b border-zinc-200 pb-3 dark:border-zinc-800">
           <h3 className="text-base font-extrabold text-zinc-900 dark:text-zinc-100">
-            ویرایش فعالیت — {CATEGORY_MAP[activity.category]?.label}
+            ویرایش فعالیت — {CATEGORY_MAP[category]?.label}
           </h3>
           <button
             type="button"
@@ -106,7 +116,7 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
             </div>
           </div>
 
-          {activity.category === "goftino" && (
+          {category === "goftino" && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">نام و نام خانوادگی کاربر</label>
@@ -139,59 +149,88 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
                     <option key={o} value={o}>{o}</option>
                   ))}
                 </select>
+                {payload.topic === "سایر" && (
+                  <input
+                    value={payload.topic_other || ""}
+                    onChange={(e) => setField("topic_other", e.target.value)}
+                    placeholder="توضیح موضوع سایر"
+                    className={`${inputCls} mt-2`}
+                  />
+                )}
               </div>
             </>
           )}
 
-          {activity.category === "call_success" && (
+          {isCallCategory && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-500">شناسه کاربر</label>
+                <label className="mb-1 block text-xs font-semibold text-zinc-500">نتیجه تماس</label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as ActivityCategory)}
+                  className={inputCls}
+                >
+                  <option value="call_success">تماس موفق</option>
+                  <option value="call_followup">نیاز به پیگیری مجدد</option>
+                  <option value="call_failed">تماس ناموفق</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-500">شماره تماس یا شناسه آیدی کاربر</label>
                 <input
                   value={payload.user_id || ""}
                   onChange={(e) => setField("user_id", e.target.value)}
                   className={inputCls}
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-500">موضوع تماس</label>
-                <select
-                  value={payload.topic || CALL_TOPICS[0]}
-                  onChange={(e) => setField("topic", e.target.value)}
-                  className={inputCls}
-                >
-                  {CALL_TOPICS.map((o) => (
-                    <option key={o} value={o}>{o}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-zinc-500">طول تماس</label>
-                <select
-                  value={payload.duration || CALL_DURATIONS[0]}
-                  onChange={(e) => setField("duration", e.target.value)}
-                  className={inputCls}
-                >
-                  {CALL_DURATIONS.map((o) => (
-                    <option key={o} value={o}>{o}</option>
-                  ))}
-                </select>
-              </div>
+              {(category === "call_success" || category === "call_followup") && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-zinc-500">موضوع تماس</label>
+                    <select
+                      value={payload.topic || CALL_TOPICS[0]}
+                      onChange={(e) => setField("topic", e.target.value)}
+                      className={inputCls}
+                    >
+                      {CALL_TOPICS.map((o) => (
+                        <option key={o} value={o}>{o}</option>
+                      ))}
+                    </select>
+                    {payload.topic === "سایر" && (
+                      <input
+                        value={payload.topic_other || ""}
+                        onChange={(e) => setField("topic_other", e.target.value)}
+                        placeholder="توضیح موضوع سایر"
+                        className={`${inputCls} mt-2`}
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-zinc-500">طول تماس</label>
+                    <select
+                      value={payload.duration || CALL_DURATIONS[0]}
+                      onChange={(e) => setField("duration", e.target.value)}
+                      className={inputCls}
+                    >
+                      {CALL_DURATIONS.map((o) => (
+                        <option key={o} value={o}>{o}</option>
+                      ))}
+                    </select>
+                    {payload.duration === "سایر" && (
+                      <input
+                        value={payload.duration_other || ""}
+                        onChange={(e) => setField("duration_other", e.target.value)}
+                        placeholder="توضیح مدت تماس سایر"
+                        className={`${inputCls} mt-2`}
+                      />
+                    )}
+                  </div>
+                </>
+              )}
             </>
           )}
 
-          {activity.category === "call_failed" && (
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-zinc-500">شناسه کاربر</label>
-              <input
-                value={payload.user_id || ""}
-                onChange={(e) => setField("user_id", e.target.value)}
-                className={inputCls}
-              />
-            </div>
-          )}
-
-          {activity.category === "capital" && (
+          {category === "capital" && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">شناسه کاربر</label>
@@ -218,18 +257,43 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
             </>
           )}
 
-          {activity.category === "kyc" && (
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-zinc-500">شناسه کاربر</label>
-              <input
-                value={payload.user_id || ""}
-                onChange={(e) => setField("user_id", e.target.value)}
-                className={inputCls}
-              />
-            </div>
+          {category === "kyc" && (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-500">شناسه کاربر</label>
+                <input
+                  value={payload.user_id || ""}
+                  onChange={(e) => setField("user_id", e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-500">وضعیت احراز هویت</label>
+                <select
+                  value={payload.kyc_status || "تایید شد"}
+                  onChange={(e) => setField("kyc_status", e.target.value)}
+                  className={inputCls}
+                >
+                  {KYC_STATUS_OPTIONS.map((o) => (
+                    <option key={o} value={o}>{o}</option>
+                  ))}
+                </select>
+              </div>
+              {payload.kyc_status === "رد شد" && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-500">دلیل رد احراز هویت</label>
+                  <textarea
+                    rows={2}
+                    value={payload.reject_reason || ""}
+                    onChange={(e) => setField("reject_reason", e.target.value)}
+                    className={inputCls}
+                  />
+                </div>
+              )}
+            </>
           )}
 
-          {activity.category === "ticket" && (
+          {category === "ticket" && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">عنوان تیکت</label>
@@ -250,7 +314,7 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
             </>
           )}
 
-          {activity.category === "account_check" && (
+          {category === "account_check" && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">شناسه کاربر</label>
@@ -271,13 +335,21 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
                     <option key={o} value={o}>{o}</option>
                   ))}
                 </select>
+                {payload.pages_range === "سایر" && (
+                  <input
+                    value={payload.pages_other || ""}
+                    onChange={(e) => setField("pages_other", e.target.value)}
+                    placeholder="توضیح سایر"
+                    className={`${inputCls} mt-2`}
+                  />
+                )}
               </div>
             </>
           )}
 
-          {(activity.category === "hash_check" ||
-            activity.category === "withdraw_hash" ||
-            activity.category === "account_charge") && (
+          {(category === "hash_check" ||
+            category === "withdraw_hash" ||
+            category === "account_charge") && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">شناسه کاربر</label>
@@ -314,7 +386,7 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
             </>
           )}
 
-          {activity.category === "portfolio" && (
+          {category === "portfolio" && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">نام رمزارز</label>
@@ -335,11 +407,19 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
                     <option key={o} value={o}>{o}</option>
                   ))}
                 </select>
+                {payload.trade_type === "سایر" && (
+                  <input
+                    value={payload.trade_type_other || ""}
+                    onChange={(e) => setField("trade_type_other", e.target.value)}
+                    placeholder="توضیح نوع معامله سایر"
+                    className={`${inputCls} mt-2`}
+                  />
+                )}
               </div>
             </>
           )}
 
-          {activity.category === "asashield" && (
+          {category === "asashield" && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">نام سایت</label>
@@ -361,7 +441,7 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
             </>
           )}
 
-          {activity.category === "misc" && (
+          {category === "misc" && (
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">نام تسک</label>

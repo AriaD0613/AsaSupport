@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureAppSettings, getSession } from "@/lib/auth";
+import { ensureAppSettings, getAdminSession } from "@/lib/auth";
 import { fetchAllAdjustmentsInRange, getSupabaseAdmin } from "@/lib/supabase-server";
 import { getTehranNow, normalizeDigits, parseJalaliToIso } from "@/lib/jalali";
 
@@ -7,8 +7,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
+    const admin = await getAdminSession();
+    if (!admin) {
       return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
     }
 
@@ -31,8 +31,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
+    const admin = await getAdminSession();
+    if (!admin) {
       return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
     }
 

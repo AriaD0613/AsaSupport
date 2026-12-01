@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureAppSettings, setSessionCookie, verifyPassword } from "@/lib/auth";
+import { attachSessionCookie, ensureAppSettings, verifyPassword } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
@@ -16,13 +16,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "رمز عبور ادمین اشتباه است." }, { status: 401 });
     }
 
-    await setSessionCookie({
+    const res = NextResponse.json({ ok: true });
+    return attachSessionCookie(res, {
       role: "admin",
       username: "admin",
       displayName: "مدیر سیستم",
     });
-
-    return NextResponse.json({ ok: true });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "خطای ورود ادمین";
     return NextResponse.json({ error: message }, { status: 500 });

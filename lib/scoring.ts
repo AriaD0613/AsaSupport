@@ -1,6 +1,7 @@
 export type ActivityCategory =
   | "goftino"
   | "call_success"
+  | "call_followup"
   | "call_failed"
   | "capital"
   | "kyc"
@@ -39,6 +40,7 @@ export interface CategoryMeta {
 export const CATEGORIES: CategoryMeta[] = [
   { key: "goftino", label: "پاسخ‌دهی در گفتینو", shortLabel: "گفتینو", color: "#22c55e", hasTier: true },
   { key: "call_success", label: "تماس موفق با کاربر", shortLabel: "تماس موفق", color: "#3b82f6", hasTier: true },
+  { key: "call_followup", label: "نیاز به پیگیری مجدد", shortLabel: "پیگیری مجدد", color: "#0ea5e9", hasTier: false },
   { key: "call_failed", label: "تماس ناموفق", shortLabel: "تماس ناموفق", color: "#64748b", hasTier: false },
   { key: "capital", label: "میزان جذب سرمایه", shortLabel: "جذب سرمایه", color: "#eab308", hasTier: true, monthlyOnlyTier: true },
   { key: "kyc", label: "بررسی احراز هویت", shortLabel: "احراز هویت", color: "#a855f7", hasTier: true },
@@ -98,6 +100,7 @@ export const ACCOUNT_CHECK_POINTS: Record<string, number> = {
   "بین 30 تا 50 صفحه": 6,
   "بالای 50 صفحه": 8,
   "کاربر خیلی قدیمی": 10,
+  "سایر": 2,
 };
 
 export function getDailyTier(
@@ -107,9 +110,14 @@ export function getDailyTier(
 ): TierLevel {
   switch (category) {
     case "goftino":
-    case "call_success":
       if (dailyCount > 30) return "good";
       if (dailyCount >= 20) return "medium";
+      return "bad";
+    case "call_success":
+      // متناسب با رده‌بندی جدید تماس‌ها (بالای ۹۰۰ خیلی خوب، ۶۵۰ تا ۹۰۰ خوب، ۵۰۰ تا ۶۵۰ متوسط، ۰ تا ۵۰۰ بد)
+      if (dailyCount > 30) return "very_good";
+      if (dailyCount >= 22) return "good";
+      if (dailyCount >= 17) return "medium";
       return "bad";
     case "kyc":
     case "ticket":
@@ -119,7 +127,6 @@ export function getDailyTier(
     case "asashield":
       if (dailyCount > 1) return "very_good";
       if (dailyCount === 1) return "good";
-      // در روز 0 عدد: اگر ماهانه بین 15 تا 26 باشد متوسط، زیر 15 بد
       if (monthlyCount !== undefined && monthlyCount >= 15) return "medium";
       return "bad";
     default:
@@ -130,11 +137,16 @@ export function getDailyTier(
 export function getMonthlyTier(category: ActivityCategory, value: number): TierLevel {
   switch (category) {
     case "goftino":
-    case "call_success":
       if (value > 900) return "good";
       if (value >= 700) return "medium";
       return "bad";
-    case "capital": // میلیون تومان (1500 = 1.5 میلیارد)
+    case "call_success":
+      // رده‌بندی جدید تماس‌ها: ۰ تا ۵۰۰ بد | ۵۰۰ تا ۶۵۰ متوسط | ۶۵۰ تا ۹۰۰ خوب | بالای ۹۰۰ خیلی خوب
+      if (value > 900) return "very_good";
+      if (value >= 650) return "good";
+      if (value >= 500) return "medium";
+      return "bad";
+    case "capital":
       if (value > 1500) return "very_good";
       if (value >= 1200) return "good";
       if (value >= 800) return "medium";
@@ -234,22 +246,36 @@ export function calculateAgentPerformance(params: {
   const monthlyTiers = {} as Record<ActivityCategory, TierLevel>;
   const dailyTiers = {} as Record<ActivityCategory, TierLevel>;
 
+  // تماس‌های «نیاز به پیگیری مجدد» دقیقاً مانند تماس موفق در رده‌بندی و امتیازدهی لحاظ می‌شوند
+  const effectiveCallDaily = dailyCounts.call_success + dailyCounts.call_followup;
+  const effectiveCallMonthly = monthlyCounts.call_success + monthlyCounts.call_followup;
+
   for (const c of CATEGORIES) {
-    monthlyTiers[c.key] = getMonthlyTier(c.key, monthlyCounts[c.key]);
-    dailyTiers[c.key] = getDailyTier(c.key, dailyCounts[c.key], monthlyCounts[c.key]);
+    if (c.key === "call_success") {
+      monthlyTiers[c.key] = getMonthlyTier("call_success", effectiveCallMonthly);
+      dailyTiers[c.key] = getDailyTier("call_success", effectiveCallDaily, effectiveCallMonthly);
+    } else {
+      monthlyTiers[c.key] = getMonthlyTier(c.key, monthlyCounts[c.key]);
+      dailyTiers[c.key] = getDailyTier(c.key, dailyCounts[c.key], monthlyCounts[c.key]);
+    }
   }
 
-  // امتیازدهی بر اساس رسیدن به حد نصاب «خوب» یا بالاتر در مجموع بازه/ماه
   if (isGoodOrAbove(monthlyTiers.goftino)) {
     categoryScores.goftino = monthlyCounts.goftino * 1 * nightMultiplier;
   }
 
   if (isGoodOrAbove(monthlyTiers.call_success)) {
-    const rawCallPoints = byCategory.call_success.reduce((sum, item) => {
+    const rawSuccessPoints = byCategory.call_success.reduce((sum, item) => {
       const isCapitalTopic = item.payload?.topic === "جذب سرمایه و طرح ها";
       return sum + (isCapitalTopic ? 3 : 2);
     }, 0);
-    categoryScores.call_success = rawCallPoints * nightMultiplier;
+    categoryScores.call_success = rawSuccessPoints * nightMultiplier;
+
+    const rawFollowupPoints = byCategory.call_followup.reduce((sum, item) => {
+      const isCapitalTopic = item.payload?.topic === "جذب سرمایه و طرح ها";
+      return sum + (isCapitalTopic ? 3 : 2);
+    }, 0);
+    categoryScores.call_followup = rawFollowupPoints * nightMultiplier;
   }
 
   if (isGoodOrAbove(monthlyTiers.capital)) {
@@ -257,7 +283,6 @@ export function calculateAgentPerformance(params: {
     categoryScores.capital = blocksOf100M * 5 * nightMultiplier;
   }
 
-  // بررسی احراز هویت: شیفت شب ۳ امتیاز، غیر شیفت شب ۱ امتیاز (در ۲ ضرب نمی‌شود)
   if (isGoodOrAbove(monthlyTiers.kyc)) {
     categoryScores.kyc = monthlyCounts.kyc * (agent.is_night_shift ? 3 : 1);
   }
@@ -270,7 +295,6 @@ export function calculateAgentPerformance(params: {
     categoryScores.asashield = monthlyCounts.asashield * 3 * nightMultiplier;
   }
 
-  // بخش‌های بدون رده‌بندی (تماس ناموفق شامل امتیاز نمی‌شود)
   const rawAccountCheck = byCategory.account_check.reduce((sum, item) => {
     const pts = ACCOUNT_CHECK_POINTS[item.payload?.pages_range] ?? 0;
     return sum + pts;
@@ -286,7 +310,6 @@ export function calculateAgentPerformance(params: {
   const autoScore = Object.values(categoryScores).reduce((a, b) => a + b, 0);
   const totalScore = Math.round((autoScore + manualAdjustmentsSum) * 100) / 100;
 
-  // دایره بازدهی ۱۰۰ درصدی بر اساس سهم هر بخش از کل فعالیت‌های ثبت‌شده
   const totalActivitiesCount = activities.length;
   const efficiencyDonut: EfficiencySlice[] = CATEGORIES.map((c) => {
     const count = monthlyEntryCounts[c.key];

@@ -11,6 +11,7 @@ import {
   KeyRound,
   LogOut,
   Moon,
+  PhoneCall,
   Plus,
   Radio,
   RefreshCw,
@@ -25,6 +26,7 @@ import {
 import { ThemeToggleButton } from "@/components/ThemeProvider";
 import { LeaderboardView } from "@/components/LeaderboardView";
 import { ActivityEditModal } from "@/components/ActivityEditModal";
+import { CallListPanel } from "@/components/CallListPanel";
 import {
   ActivityCategory,
   ActivityRecord,
@@ -60,28 +62,26 @@ interface NowInfo {
   weekdayFa: string;
 }
 
-type AdminTab = "overview" | "inspect" | "agents" | "reports" | "settings";
+type AdminTab = "overview" | "inspect" | "call_list" | "agents" | "reports" | "settings";
 
 export default function AdminPanelPage() {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
   const [nowInfo, setNowInfo] = useState<NowInfo | null>(null);
 
-  // فرم ورود ادمین (دیفالت: admin)
   const [adminPass, setAdminPass] = useState("");
   const [loginErr, setLoginErr] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
 
-  // وضعیت کلی
   const [tab, setTab] = useState<AdminTab>("overview");
   const [leaderboard, setLeaderboard] = useState<AgentPerformanceSummary[]>([]);
   const [activeRange, setActiveRange] = useState({ startJalali: "", endJalali: "" });
   const [agents, setAgents] = useState<AgentRow[]>([]);
   const [liveConnected, setLiveConnected] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [liveTick, setLiveTick] = useState(0);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // تب بررسی جزئیات یک پشتیبان + ویرایش فعالیت + امتیاز دستی
   const [selectedAgentId, setSelectedAgentId] = useState<string>("");
   const [inspectStartJalali, setInspectStartJalali] = useState<string>("");
   const [inspectEndJalali, setInspectEndJalali] = useState<string>("");
@@ -92,7 +92,6 @@ export default function AdminPanelPage() {
   const [adjPoints, setAdjPoints] = useState<string>("");
   const [adjReason, setAdjReason] = useState<string>("");
 
-  // تب مدیریت اکانت‌ها
   const [newName, setNewName] = useState("");
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -105,30 +104,41 @@ export default function AdminPanelPage() {
     is_night_shift: false,
   });
 
-  // تب گزارش برترین‌ها و CSV
   const [reportStartJalali, setReportStartJalali] = useState("");
   const [reportEndJalali, setReportEndJalali] = useState("");
   const [reportRanked, setReportRanked] = useState<AgentPerformanceSummary[]>([]);
   const [loadingReport, setLoadingReport] = useState(false);
   const [csvAgentId, setCsvAgentId] = useState("all");
 
-  // تب تنظیمات بازه تاریخی سراسری و رمز ادمین
   const [rangeStartInput, setRangeStartInput] = useState("");
   const [rangeEndInput, setRangeEndInput] = useState("");
   const [curAdminPass, setCurAdminPass] = useState("");
   const [nextAdminPass, setNextAdminPass] = useState("");
 
+  const adminHeaders = {
+    "Content-Type": "application/json",
+    "x-panel-scope": "admin",
+  };
+
   const notify = (type: "ok" | "err", text: string) => {
     setToast({ type, text });
-    setTimeout(() => setToast(null), 4000);
+    setTimeout(() => setToast(null), 4500);
   };
 
   const fetchCoreData = useCallback(async () => {
     setRefreshing(true);
     try {
       const [dashRes, agentsRes] = await Promise.all([
-        fetch("/api/dashboard", { cache: "no-store" }),
-        fetch("/api/admin/agents", { cache: "no-store" }),
+        fetch("/api/dashboard?scope=admin", {
+          cache: "no-store",
+          credentials: "include",
+          headers: { "x-panel-scope": "admin" },
+        }),
+        fetch("/api/admin/agents", {
+          cache: "no-store",
+          credentials: "include",
+          headers: { "x-panel-scope": "admin" },
+        }),
       ]);
       if (dashRes.ok) {
         const d = await dashRes.json();
@@ -148,6 +158,7 @@ export default function AdminPanelPage() {
         setAgents(list);
         setSelectedAgentId((prev) => prev || list[0]?.id || "");
       }
+      setLiveTick((t) => t + 1);
     } finally {
       setRefreshing(false);
     }
@@ -155,18 +166,26 @@ export default function AdminPanelPage() {
 
   const fetchInspectData = useCallback(async () => {
     if (!selectedAgentId) return;
-    const p = new URLSearchParams({ agentId: selectedAgentId });
+    const p = new URLSearchParams({ agentId: selectedAgentId, scope: "admin" });
     if (inspectStartJalali) p.set("startJalali", inspectStartJalali);
     if (inspectEndJalali) p.set("endJalali", inspectEndJalali);
     if (inspectCategory !== "all") p.set("category", inspectCategory);
 
     const [actRes, adjRes] = await Promise.all([
-      fetch(`/api/activities?${p.toString()}`, { cache: "no-store" }),
+      fetch(`/api/activities?${p.toString()}`, {
+        cache: "no-store",
+        credentials: "include",
+        headers: { "x-panel-scope": "admin" },
+      }),
       fetch(
         `/api/admin/adjustments?agentId=${selectedAgentId}&startJalali=${encodeURIComponent(
           inspectStartJalali
         )}&endJalali=${encodeURIComponent(inspectEndJalali)}`,
-        { cache: "no-store" }
+        {
+          cache: "no-store",
+          credentials: "include",
+          headers: { "x-panel-scope": "admin" },
+        }
       ),
     ]);
     if (actRes.ok) {
@@ -187,7 +206,11 @@ export default function AdminPanelPage() {
         `/api/admin/reports?startJalali=${encodeURIComponent(
           reportStartJalali
         )}&endJalali=${encodeURIComponent(reportEndJalali)}`,
-        { cache: "no-store" }
+        {
+          cache: "no-store",
+          credentials: "include",
+          headers: { "x-panel-scope": "admin" },
+        }
       );
       const data = await res.json();
       if (!res.ok) {
@@ -206,7 +229,10 @@ export default function AdminPanelPage() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        const res = await fetch("/api/auth/me?scope=admin", {
+          cache: "no-store",
+          credentials: "include",
+        });
         const data = await res.json();
         if (data.now) setNowInfo(data.now);
         if (data.authenticated && data.user?.role === "admin") {
@@ -255,6 +281,7 @@ export default function AdminPanelPage() {
     try {
       const res = await fetch("/api/auth/admin-login", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password: adminPass }),
       });
@@ -273,16 +300,21 @@ export default function AdminPanelPage() {
   };
 
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: "admin" }),
+    });
     setIsAdmin(false);
   };
 
-  // عملیات اکانت پشتیبان
   const handleCreateAgent = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/admin/agents", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      headers: adminHeaders,
       body: JSON.stringify({
         display_name: newName,
         username: newUsername,
@@ -304,7 +336,8 @@ export default function AdminPanelPage() {
   const handleToggleNightShift = async (agent: AgentRow) => {
     const res = await fetch(`/api/admin/agents/${agent.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      headers: adminHeaders,
       body: JSON.stringify({ is_night_shift: !agent.is_night_shift }),
     });
     if (res.ok) {
@@ -322,7 +355,8 @@ export default function AdminPanelPage() {
     if (!editingAgent) return;
     const res = await fetch(`/api/admin/agents/${editingAgent.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      headers: adminHeaders,
       body: JSON.stringify(editAgentForm),
     });
     const data = await res.json();
@@ -341,7 +375,11 @@ export default function AdminPanelPage() {
     ) {
       return;
     }
-    const res = await fetch(`/api/admin/agents/${agent.id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/agents/${agent.id}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "x-panel-scope": "admin" },
+    });
     if (res.ok) {
       notify("ok", "اکانت پشتیبان حذف شد.");
       if (selectedAgentId === agent.id) setSelectedAgentId("");
@@ -350,10 +388,13 @@ export default function AdminPanelPage() {
     }
   };
 
-  // عملیات حذف فعالیت و ثبت امتیاز دستی
   const handleDeleteActivity = async (id: string) => {
     if (!window.confirm("این فعالیت به صورت دائمی حذف شود؟")) return;
-    const res = await fetch(`/api/activities/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/activities/${id}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "x-panel-scope": "admin" },
+    });
     if (res.ok) {
       notify("ok", "فعالیت حذف شد.");
       await Promise.all([fetchCoreData(), fetchInspectData()]);
@@ -366,7 +407,8 @@ export default function AdminPanelPage() {
     if (!selectedAgentId) return;
     const res = await fetch("/api/admin/adjustments", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      headers: adminHeaders,
       body: JSON.stringify({
         agent_id: selectedAgentId,
         points: adjPoints,
@@ -383,7 +425,11 @@ export default function AdminPanelPage() {
   };
 
   const handleDeleteAdjustment = async (id: string) => {
-    const res = await fetch(`/api/admin/adjustments/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/admin/adjustments/${id}`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "x-panel-scope": "admin" },
+    });
     if (res.ok) {
       notify("ok", "امتیاز دستی حذف شد.");
       await Promise.all([fetchCoreData(), fetchInspectData()]);
@@ -391,12 +437,12 @@ export default function AdminPanelPage() {
     }
   };
 
-  // ذخیره بازه تاریخی سراسری
   const handleSaveGlobalRange = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/admin/settings", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      headers: adminHeaders,
       body: JSON.stringify({
         active_start_jalali: rangeStartInput,
         active_end_jalali: rangeEndInput,
@@ -411,12 +457,12 @@ export default function AdminPanelPage() {
     broadcastLiveUpdate();
   };
 
-  // تغییر رمز عبور ادمین
   const handleSaveAdminPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/admin/settings", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      headers: adminHeaders,
       body: JSON.stringify({
         current_admin_password: curAdminPass,
         new_admin_password: nextAdminPass,
@@ -430,7 +476,7 @@ export default function AdminPanelPage() {
   };
 
   const triggerCsvDownload = (params: {
-    mode: "activities" | "ranking";
+    mode: "activities" | "ranking" | "call_lists";
     agentId?: string;
     startJalali: string;
     endJalali: string;
@@ -452,7 +498,6 @@ export default function AdminPanelPage() {
     );
   }
 
-  // صفحه لاگین ادمین (/admin)
   if (!isAdmin) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-4">
@@ -562,6 +607,7 @@ export default function AdminPanelPage() {
           {[
             { id: "overview", label: "نمای کلی و نمودارها", icon: BarChart3 },
             { id: "inspect", label: "ریزفعالیت‌ها، ویرایش و امتیاز دستی", icon: Search },
+            { id: "call_list", label: "لیست تماس روزانه و ماهانه", icon: PhoneCall },
             { id: "agents", label: "مدیریت پشتیبان‌ها و شیفت شب", icon: Users },
             { id: "reports", label: "گزارش برترین‌ها و دانلود CSV", icon: FileSpreadsheet },
             { id: "settings", label: "بازه تاریخی و رمز ادمین", icon: Settings },
@@ -600,7 +646,6 @@ export default function AdminPanelPage() {
           </div>
         )}
 
-        {/* ۱. نمای کلی و لیدربورد */}
         {tab === "overview" && (
           <LeaderboardView
             leaderboard={leaderboard}
@@ -613,7 +658,8 @@ export default function AdminPanelPage() {
           />
         )}
 
-        {/* ۲. بررسی ریزفعالیت‌های هر پشتیبان + ویرایش/حذف + امتیاز دستی */}
+        {tab === "call_list" && <CallListPanel scope="admin" refreshSignal={liveTick} />}
+
         {tab === "inspect" && (
           <div className="space-y-6">
             <div className="grid grid-cols-1 gap-4 rounded-2xl border border-zinc-200 bg-white p-4 md:grid-cols-5 dark:border-zinc-800 dark:bg-zinc-900">
@@ -658,7 +704,7 @@ export default function AdminPanelPage() {
                   onChange={(e) => setInspectCategory(e.target.value)}
                   className={inputCls}
                 >
-                  <option value="all">همه ۱۳ بخش</option>
+                  <option value="all">همه بخش‌ها</option>
                   {CATEGORIES.map((c) => (
                     <option key={c.key} value={c.key}>
                       {c.label}
@@ -694,7 +740,6 @@ export default function AdminPanelPage() {
               </div>
             </div>
 
-            {/* باکس افزایش یا کسر دستی امتیاز */}
             <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
               <h3 className="mb-3 text-sm font-extrabold">
                 اضافه یا کسر امتیاز دستی برای پشتیبان انتخاب‌شده
@@ -761,7 +806,6 @@ export default function AdminPanelPage() {
               )}
             </div>
 
-            {/* جدول ریزفعالیت‌ها با دکمه ویرایش و حذف */}
             <div className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
               <h3 className="mb-3 text-sm font-extrabold">
                 ریزفعالیت‌های ثبت‌شده ({inspectActivities.length.toLocaleString("fa-IR")} مورد)
@@ -835,7 +879,6 @@ export default function AdminPanelPage() {
           </div>
         )}
 
-        {/* ۳. مدیریت اکانت‌های پشتیبانی و تیک شیفت شب */}
         {tab === "agents" && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
@@ -1038,7 +1081,6 @@ export default function AdminPanelPage() {
           </div>
         )}
 
-        {/* ۴. گزارش برترین پشتیبان‌ها در هر بازه تاریخی دلخواه + دانلود CSV تکی/کلی */}
         {tab === "reports" && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
@@ -1072,7 +1114,7 @@ export default function AdminPanelPage() {
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-bold text-zinc-500">
-                    انتخاب پشتیبان برای CSV ریزفعالیت‌ها
+                    انتخاب پشتیبان برای CSV
                   </label>
                   <select
                     value={csvAgentId}
@@ -1129,6 +1171,22 @@ export default function AdminPanelPage() {
                   <Download className="h-4 w-4" />
                   دانلود CSV ریزفعالیت‌ها ({csvAgentId === "all" ? "همه پشتیبان‌ها" : "پشتیبان انتخاب‌شده"})
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    triggerCsvDownload({
+                      mode: "call_lists",
+                      agentId: csvAgentId,
+                      startJalali: reportStartJalali,
+                      endJalali: reportEndJalali,
+                    })
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-sky-700"
+                >
+                  <Download className="h-4 w-4" />
+                  دانلود CSV لیست تماس‌ها
+                </button>
               </div>
             </div>
 
@@ -1148,6 +1206,7 @@ export default function AdminPanelPage() {
                       <th className="py-2.5 pl-3">امتیاز دستی</th>
                       <th className="py-2.5 pl-3">گفتینو</th>
                       <th className="py-2.5 pl-3">تماس موفق</th>
+                      <th className="py-2.5 pl-3">پیگیری مجدد</th>
                       <th className="py-2.5 pl-3">جذب سرمایه</th>
                       <th className="py-2.5">کل ثبت‌ها</th>
                     </tr>
@@ -1165,6 +1224,7 @@ export default function AdminPanelPage() {
                         <td className="py-3 pl-3">{r.manualAdjustmentsSum.toLocaleString("fa-IR")}</td>
                         <td className="py-3 pl-3">{r.monthlyCounts.goftino.toLocaleString("fa-IR")}</td>
                         <td className="py-3 pl-3">{r.monthlyCounts.call_success.toLocaleString("fa-IR")}</td>
+                        <td className="py-3 pl-3">{r.monthlyCounts.call_followup.toLocaleString("fa-IR")}</td>
                         <td className="py-3 pl-3">{formatCapitalMillions(r.monthlyCounts.capital)}</td>
                         <td className="py-3">{r.totalActivitiesCount.toLocaleString("fa-IR")}</td>
                       </tr>
@@ -1176,7 +1236,6 @@ export default function AdminPanelPage() {
           </div>
         )}
 
-        {/* ۵. تنظیمات بازه تاریخی سراسری + تغییر رمز ادمین */}
         {tab === "settings" && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <form

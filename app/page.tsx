@@ -11,6 +11,7 @@ import {
   KeyRound,
   LogOut,
   Moon,
+  PhoneCall,
   PlusCircle,
   Radio,
   RefreshCw,
@@ -19,6 +20,7 @@ import {
 import { ThemeToggleButton } from "@/components/ThemeProvider";
 import { LeaderboardView } from "@/components/LeaderboardView";
 import { ActivityForms } from "@/components/ActivityForms";
+import { CallListPanel } from "@/components/CallListPanel";
 import {
   ActivityCategory,
   ActivityRecord,
@@ -45,20 +47,18 @@ interface NowInfo {
   weekdayFa: string;
 }
 
-type AgentTab = "leaderboard" | "register" | "history" | "password";
+type AgentTab = "leaderboard" | "register" | "call_list" | "history" | "password";
 
 export default function SupportPortalPage() {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [user, setUser] = useState<UserInfo | null>(null);
   const [nowInfo, setNowInfo] = useState<NowInfo | null>(null);
 
-  // فرم ورود پشتیبان
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loginErr, setLoginErr] = useState("");
   const [loggingIn, setLoggingIn] = useState(false);
 
-  // داشبورد
   const [tab, setTab] = useState<AgentTab>("leaderboard");
   const [leaderboard, setLeaderboard] = useState<AgentPerformanceSummary[]>([]);
   const [activeRange, setActiveRange] = useState({ startJalali: "", endJalali: "" });
@@ -66,52 +66,59 @@ export default function SupportPortalPage() {
   const [historyCategory, setHistoryCategory] = useState<string>("all");
   const [liveConnected, setLiveConnected] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [liveTick, setLiveTick] = useState(0);
 
-  // تغییر رمز عبور
   const [curPass, setCurPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [passMsg, setPassMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const fetchDashboard = useCallback(async () => {
     try {
-      const res = await fetch("/api/dashboard", { cache: "no-store" });
+      const res = await fetch("/api/dashboard?scope=agent", {
+        cache: "no-store",
+        credentials: "include",
+        headers: { "x-panel-scope": "agent" },
+      });
       if (!res.ok) return;
       const data = await res.json();
       setLeaderboard(data.leaderboard || []);
       setActiveRange(data.activeRange || { startJalali: "", endJalali: "" });
       if (data.now) setNowInfo(data.now);
-    } catch {
-      // ignore transient network errors
-    }
+    } catch {}
   }, []);
 
   const fetchMyActivities = useCallback(async () => {
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ scope: "agent" });
       if (historyCategory !== "all") params.set("category", historyCategory);
-      const res = await fetch(`/api/activities?${params.toString()}`, { cache: "no-store" });
+      const res = await fetch(`/api/activities?${params.toString()}`, {
+        cache: "no-store",
+        credentials: "include",
+        headers: { "x-panel-scope": "agent" },
+      });
       if (!res.ok) return;
       const data = await res.json();
       setMyActivities(data.activities || []);
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, [historyCategory]);
 
   const refreshAll = useCallback(async () => {
     setRefreshing(true);
     await Promise.all([fetchDashboard(), fetchMyActivities()]);
+    setLiveTick((t) => t + 1);
     setRefreshing(false);
   }, [fetchDashboard, fetchMyActivities]);
 
   const refreshRef = useRef(refreshAll);
   refreshRef.current = refreshAll;
 
-  // بررسی نشست کاربر
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        const res = await fetch("/api/auth/me?scope=agent", {
+          cache: "no-store",
+          credentials: "include",
+        });
         const data = await res.json();
         if (data.now) setNowInfo(data.now);
         if (data.authenticated && data.user?.role === "agent") {
@@ -123,7 +130,6 @@ export default function SupportPortalPage() {
     })();
   }, []);
 
-  // بارگذاری دیتا و اشتراک آپدیت زنده (Realtime Broadcast + فال‌بک ۵ ثانیه‌ای در صورت قطع Realtime)
   useEffect(() => {
     if (!user) return;
     refreshAll();
@@ -160,6 +166,7 @@ export default function SupportPortalPage() {
     try {
       const res = await fetch("/api/auth/agent-login", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
@@ -178,7 +185,12 @@ export default function SupportPortalPage() {
   };
 
   const handleLogout = async () => {
-    await fetch("/api/auth/logout", { method: "POST" });
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: "agent" }),
+    });
     setUser(null);
     setLeaderboard([]);
     setMyActivities([]);
@@ -189,7 +201,11 @@ export default function SupportPortalPage() {
       act.payload?.status === "در دست پیگیری" ? "کامل شده" : "در دست پیگیری";
     const res = await fetch(`/api/activities/${act.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "x-panel-scope": "agent",
+      },
       body: JSON.stringify({ status: nextStatus }),
     });
     if (res.ok) {
@@ -203,6 +219,7 @@ export default function SupportPortalPage() {
     setPassMsg(null);
     const res = await fetch("/api/auth/change-password", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ currentPassword: curPass, newPassword: newPass }),
     });
@@ -224,7 +241,6 @@ export default function SupportPortalPage() {
     );
   }
 
-  // صفحه لاگین پشتیبان
   if (!user) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center p-4">
@@ -312,7 +328,6 @@ export default function SupportPortalPage() {
 
   return (
     <div className="min-h-screen pb-14">
-      {/* هدر اصلی */}
       <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
@@ -369,11 +384,11 @@ export default function SupportPortalPage() {
           </div>
         </div>
 
-        {/* تب‌های ناوبری */}
         <div className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 pb-2">
           {[
             { id: "leaderboard", label: "نمودار و رتبه‌بندی تیم", icon: BarChart3 },
             { id: "register", label: "ثبت فعالیت جدید", icon: PlusCircle },
+            { id: "call_list", label: "لیست تماس روزانه و ماهانه", icon: PhoneCall },
             { id: "history", label: "سابقه فعالیت‌های من", icon: ClipboardList },
             { id: "password", label: "تغییر رمز عبور", icon: KeyRound },
           ].map((item) => {
@@ -415,6 +430,14 @@ export default function SupportPortalPage() {
               await refreshAll();
               broadcastLiveUpdate();
             }}
+          />
+        )}
+
+        {tab === "call_list" && (
+          <CallListPanel
+            scope="agent"
+            currentAgentId={user.agentId}
+            refreshSignal={liveTick}
           />
         )}
 

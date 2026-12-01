@@ -1,10 +1,13 @@
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
+import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "./supabase-server";
 import { getCurrentJalaliMonthRange } from "./jalali";
 
-const COOKIE_NAME = "asasupport_session";
+const ADMIN_COOKIE_NAME = "asasupport_admin_session";
+const AGENT_COOKIE_NAME = "asasupport_agent_session";
+const LEGACY_COOKIE_NAME = "asasupport_session";
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 14; // 14 روز
 
 export interface SessionPayload {
@@ -19,7 +22,7 @@ function getAuthSecret(): string {
   const secret =
     process.env.AUTH_SECRET ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    "asasupport-dev-fallback-secret";
+    "asasupport-static-fallback-secret-2026";
   return crypto.createHash("sha256").update(secret).digest("hex");
 }
 
@@ -32,7 +35,8 @@ function signToken(payload: SessionPayload): string {
   return `${data}.${sig}`;
 }
 
-function verifyToken(token: string): SessionPayload | null {
+function verifyToken(token: string | undefined): SessionPayload | null {
+  if (!token) return null;
   try {
     const [data, sig] = token.split(".");
     if (!data || !sig) return null;
@@ -53,38 +57,95 @@ function verifyToken(token: string): SessionPayload | null {
   }
 }
 
-export async function setSessionCookie(input: Omit<SessionPayload, "exp">) {
+function getCookieOptions(maxAge: number) {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge,
+  };
+}
+
+export function attachSessionCookie(
+  res: NextResponse,
+  input: Omit<SessionPayload, "exp">
+): NextResponse {
   const payload: SessionPayload = {
     ...input,
     exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SEC,
   };
   const token = signToken(payload);
-  const cookieStore = await cookies();
-  cookieStore.set(COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_MAX_AGE_SEC,
-  });
+  const cookieName = input.role === "admin" ? ADMIN_COOKIE_NAME : AGENT_COOKIE_NAME;
+  res.cookies.set(cookieName, token, getCookieOptions(SESSION_MAX_AGE_SEC));
+  return res;
 }
 
-export async function clearSessionCookie() {
-  const cookieStore = await cookies();
-  cookieStore.set(COOKIE_NAME, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 0,
-  });
+export function detachSessionCookie(
+  res: NextResponse,
+  scope: "admin" | "agent" | "all" = "all"
+): NextResponse {
+  if (scope === "admin" || scope === "all") {
+    res.cookies.set(ADMIN_COOKIE_NAME, "", getCookieOptions(0));
+  }
+  if (scope === "agent" || scope === "all") {
+    res.cookies.set(AGENT_COOKIE_NAME, "", getCookieOptions(0));
+  }
+  if (scope === "all") {
+    res.cookies.set(LEGACY_COOKIE_NAME, "", getCookieOptions(0));
+  }
+  return res;
 }
 
-export async function getSession(): Promise<SessionPayload | null> {
+export async function getAdminSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
-  const token = cookieStore.get(COOKIE_NAME)?.value;
-  if (!token) return null;
-  return verifyToken(token);
+  const adminToken = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
+  const adminSession = verifyToken(adminToken);
+  if (adminSession && adminSession.role === "admin") return adminSession;
+
+  const legacySession = verifyToken(cookieStore.get(LEGACY_COOKIE_NAME)?.value);
+  if (legacySession && legacySession.role === "admin") return legacySession;
+
+  return null;
+}
+
+export async function getAgentSession(): Promise<SessionPayload | null> {
+  const cookieStore = await cookies();
+  const agentToken = cookieStore.get(AGENT_COOKIE_NAME)?.value;
+  const agentSession = verifyToken(agentToken);
+  if (agentSession && agentSession.role === "agent" && agentSession.agentId) {
+    return agentSession;
+  }
+
+  const legacySession = verifyToken(cookieStore.get(LEGACY_COOKIE_NAME)?.value);
+  if (legacySession && legacySession.role === "agent" && legacySession.agentId) {
+    return legacySession;
+  }
+
+  return null;
+}
+
+export async function getSession(
+  reqOrScope?: NextRequest | "admin" | "agent"
+): Promise<SessionPayload | null> {
+  let scope: "admin" | "agent" | null = null;
+  if (typeof reqOrScope === "string") {
+    scope = reqOrScope;
+  } else if (reqOrScope) {
+    const hdr = reqOrScope.headers.get("x-panel-scope");
+    const qp = new URL(reqOrScope.url).searchParams.get("scope");
+    const candidate = hdr || qp;
+    if (candidate === "admin" || candidate === "agent") {
+      scope = candidate;
+    }
+  }
+
+  if (scope === "admin") return getAdminSession();
+  if (scope === "agent") return getAgentSession();
+
+  const admin = await getAdminSession();
+  const agent = await getAgentSession();
+  return agent || admin;
 }
 
 export async function hashPassword(password: string): Promise<string> {
@@ -104,7 +165,6 @@ export interface AppSettingsRow {
   active_end_jalali: string;
 }
 
-// ایجاد خودکار تنظیمات اولیه با رمز پیش‌فرض admin و بازه ماه شمسی جاری
 export async function ensureAppSettings(): Promise<AppSettingsRow> {
   const sb = getSupabaseAdmin();
   const { data, error } = await sb

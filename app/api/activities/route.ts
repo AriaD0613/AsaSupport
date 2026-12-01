@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureAppSettings, getSession } from "@/lib/auth";
+import { ensureAppSettings, getAgentSession, getSession } from "@/lib/auth";
 import { fetchAllActivitiesInRange, getSupabaseAdmin } from "@/lib/supabase-server";
 import { getTehranNow, normalizeDigits, parseJalaliToIso } from "@/lib/jalali";
 import { ActivityCategory, CATEGORY_MAP } from "@/lib/scoring";
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getSession();
+    const session = await getSession(req);
     if (!session) {
       return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 401 });
     }
@@ -33,7 +33,6 @@ export async function GET(req: NextRequest) {
       if (parsed) endDate = parsed.iso;
     }
 
-    // پشتیبان فقط مجاز به مشاهده ریزفعالیت‌های شخصی خودش است
     const effectiveAgentId =
       session.role === "admin" ? requestedAgentId : session.agentId!;
 
@@ -53,8 +52,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "agent" || !session.agentId) {
+    const session = await getAgentSession();
+    if (!session || !session.agentId) {
       return NextResponse.json(
         { error: "فقط پشتیبان‌های واردشده مجاز به ثبت فعالیت هستند." },
         { status: 401 }
@@ -88,21 +87,39 @@ export async function POST(req: NextRequest) {
       payload.amount_millions = String(num);
     }
 
-    // اعتبارسنجی پایه فیلدهای ضروری هر بخش
     if (category === "goftino" && !payload.customer_name) {
       return NextResponse.json({ error: "نام و نام خانوادگی کاربر الزامی است." }, { status: 400 });
     }
     if (category === "goftino" && !payload.status) {
       payload.status = "کامل شده";
     }
-    if ((category === "call_success" || category === "call_failed") && !payload.user_id) {
-      return NextResponse.json({ error: "شناسه آیدی کاربر الزامی است." }, { status: 400 });
+    if (
+      (category === "call_success" || category === "call_followup" || category === "call_failed") &&
+      !payload.user_id
+    ) {
+      return NextResponse.json(
+        { error: "وارد کردن شماره تماس یا شناسه آیدی کاربر الزامی است." },
+        { status: 400 }
+      );
     }
     if (category === "capital" && !payload.user_id) {
       return NextResponse.json({ error: "شناسه آیدی کاربر الزامی است." }, { status: 400 });
     }
-    if (category === "kyc" && !payload.user_id) {
-      return NextResponse.json({ error: "شناسه آیدی کاربر الزامی است." }, { status: 400 });
+    if (category === "kyc") {
+      if (!payload.user_id) {
+        return NextResponse.json({ error: "شناسه آیدی کاربر الزامی است." }, { status: 400 });
+      }
+      const kycStatus = payload.kyc_status === "رد شد" ? "رد شد" : "تایید شد";
+      payload.kyc_status = kycStatus;
+      if (kycStatus === "رد شد" && !payload.reject_reason) {
+        return NextResponse.json(
+          { error: "در صورت رد شدن احراز هویت، نوشتن دلیل رد الزامی است." },
+          { status: 400 }
+        );
+      }
+      if (kycStatus === "تایید شد") {
+        payload.reject_reason = "";
+      }
     }
     if (category === "ticket" && (!payload.ticket_title || !payload.user_id)) {
       return NextResponse.json({ error: "عنوان تیکت و شناسه کاربر الزامی است." }, { status: 400 });

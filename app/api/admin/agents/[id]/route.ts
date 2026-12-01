@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession, hashPassword } from "@/lib/auth";
+import { getAdminSession, hashPassword } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 
 export async function PATCH(
@@ -7,9 +7,12 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
+    const admin = await getAdminSession();
+    if (!admin) {
+      return NextResponse.json(
+        { error: "نشست ادمین معتبر نیست — لطفاً مجدد وارد پنل /admin شوید." },
+        { status: 403 }
+      );
     }
 
     const { id } = await context.params;
@@ -70,9 +73,12 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
+    const admin = await getAdminSession();
+    if (!admin) {
+      return NextResponse.json(
+        { error: "نشست ادمین معتبر نیست — لطفاً مجدد وارد پنل /admin شوید." },
+        { status: 403 }
+      );
     }
 
     const { id } = await context.params;

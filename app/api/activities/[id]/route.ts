@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/auth";
+import { getAdminSession, getSession } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 import { normalizeDigits, parseJalaliToIso } from "@/lib/jalali";
 import { ActivityCategory, CATEGORY_MAP } from "@/lib/scoring";
@@ -9,7 +9,7 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getSession();
+    const session = await getSession(req);
     if (!session) {
       return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 401 });
     }
@@ -28,7 +28,6 @@ export async function PATCH(
       return NextResponse.json({ error: "فعالیت مورد نظر یافت نشد." }, { status: 404 });
     }
 
-    // پشتیبان فقط می‌تواند وضعیت گفتینوی ثبت‌شده توسط خودش را تغییر دهد (در دست پیگیری <-> کامل شده)
     if (session.role === "agent") {
       if (existing.agent_id !== session.agentId || existing.category !== "goftino") {
         return NextResponse.json({ error: "شما مجاز به ویرایش این رکورد نیستید." }, { status: 403 });
@@ -45,7 +44,6 @@ export async function PATCH(
       return NextResponse.json({ ok: true, activity: updated });
     }
 
-    // ادمین مجاز به ویرایش کامل هر رکورد است
     const updates: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
     };
@@ -103,8 +101,8 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
+    const admin = await getAdminSession();
+    if (!admin) {
       return NextResponse.json({ error: "فقط ادمین مجاز به حذف فعالیت است." }, { status: 403 });
     }
 

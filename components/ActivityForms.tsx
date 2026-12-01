@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { CheckCircle2, ChevronDown, ChevronUp, Save, Sparkles } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, Save, Sparkles, XCircle } from "lucide-react";
 import {
   ActivityCategory,
   AgentPerformanceSummary,
@@ -14,38 +14,53 @@ import {
   CALL_TOPICS,
   GOFTINO_STATUS_OPTIONS,
   GOFTINO_TOPICS,
+  KYC_STATUS_OPTIONS,
   PORTFOLIO_TRADE_TYPES,
 } from "@/lib/form-options";
 import { formatCapitalMillions, normalizeDigits } from "@/lib/jalali";
 
-const DRAFT_STORAGE_KEY = "asasupport_activity_drafts_v1";
+const DRAFT_STORAGE_KEY = "asasupport_activity_drafts_v2";
 
 interface DraftState {
-  goftino: { customer_name: string; status: string; topic: string };
-  call: { user_id: string; outcome: "success" | "failed"; topic: string; duration: string };
+  goftino: { customer_name: string; status: string; topic: string; topic_other: string };
+  call: {
+    user_id: string;
+    outcome: "success" | "followup" | "failed";
+    topic: string;
+    topic_other: string;
+    duration: string;
+    duration_other: string;
+  };
   capital: { user_id: string; amount_millions: string };
-  kyc: { user_id: string };
+  kyc: { user_id: string; kyc_status: string; reject_reason: string };
   ticket: { ticket_title: string; user_id: string };
-  account_check: { user_id: string; pages_range: string };
+  account_check: { user_id: string; pages_range: string; pages_other: string };
   hash_check: { user_id: string; exact_date: string; coin_name: string; amount: string };
   withdraw_hash: { user_id: string; exact_date: string; coin_name: string; amount: string };
   account_charge: { user_id: string; exact_date: string; coin_name: string; amount: string };
-  portfolio: { coin_name: string; trade_type: string };
+  portfolio: { coin_name: string; trade_type: string; trade_type_other: string };
   asashield: { site_name: string; description: string };
   misc: { task_name: string; description: string };
 }
 
 const DEFAULT_DRAFTS: DraftState = {
-  goftino: { customer_name: "", status: "کامل شده", topic: GOFTINO_TOPICS[0] },
-  call: { user_id: "", outcome: "success", topic: CALL_TOPICS[0], duration: CALL_DURATIONS[0] },
+  goftino: { customer_name: "", status: "کامل شده", topic: GOFTINO_TOPICS[0], topic_other: "" },
+  call: {
+    user_id: "",
+    outcome: "success",
+    topic: CALL_TOPICS[0],
+    topic_other: "",
+    duration: CALL_DURATIONS[0],
+    duration_other: "",
+  },
   capital: { user_id: "", amount_millions: "" },
-  kyc: { user_id: "" },
+  kyc: { user_id: "", kyc_status: "تایید شد", reject_reason: "" },
   ticket: { ticket_title: "", user_id: "" },
-  account_check: { user_id: "", pages_range: ACCOUNT_CHECK_PAGES[0] },
+  account_check: { user_id: "", pages_range: ACCOUNT_CHECK_PAGES[0], pages_other: "" },
   hash_check: { user_id: "", exact_date: "", coin_name: "", amount: "" },
   withdraw_hash: { user_id: "", exact_date: "", coin_name: "", amount: "" },
   account_charge: { user_id: "", exact_date: "", coin_name: "", amount: "" },
-  portfolio: { coin_name: "", trade_type: PORTFOLIO_TRADE_TYPES[0] },
+  portfolio: { coin_name: "", trade_type: PORTFOLIO_TRADE_TYPES[0], trade_type_other: "" },
   asashield: { site_name: "", description: "" },
   misc: { task_name: "", description: "" },
 };
@@ -76,7 +91,6 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [autoSaveTick, setAutoSaveTick] = useState<string>("");
 
-  // بارگذاری پیش‌نویس‌های ذخیره خودکار شده از localStorage
   useEffect(() => {
     try {
       const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
@@ -99,9 +113,7 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
           misc: { ...prev.misc, ...(parsed.misc || {}) },
         }));
       }
-    } catch {
-      // ignore invalid storage
-    }
+    } catch {}
   }, []);
 
   const updateDraft = <K extends keyof DraftState>(
@@ -116,9 +128,7 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
       try {
         localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(next));
         setAutoSaveTick("ذخیره خودکار انجام شد ✓");
-      } catch {
-        // ignore quota errors
-      }
+      } catch {}
       return next;
     });
   };
@@ -144,7 +154,11 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
     try {
       const res = await fetch("/api/activities", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "x-panel-scope": "agent",
+        },
         body: JSON.stringify({ category, payload, numeric_value: numericValue }),
       });
       const data = await res.json();
@@ -207,6 +221,15 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
                   </option>
                 ))}
               </select>
+              {drafts.goftino.topic === "سایر" && (
+                <input
+                  type="text"
+                  value={drafts.goftino.topic_other}
+                  onChange={(e) => updateDraft("goftino", { topic_other: e.target.value })}
+                  placeholder="توضیح موضوع سایر (اختیاری)"
+                  className={`${inputClass} mt-2`}
+                />
+              )}
             </div>
           </div>
 
@@ -249,30 +272,30 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
     },
     {
       key: "call",
-      title: "۲. تماس با کاربر (موفق / ناموفق)",
+      title: "۲. تماس با کاربر (موفق / نیاز به پیگیری مجدد / ناموفق)",
       tierCategory: "call_success",
-      hint: "تماس موفق خوب: روزانه >۳۰ | ماهیانه >۹۰۰ (تماس ناموفق بدون رده‌بندی)",
+      hint: "ماهانه: ۰ تا ۵۰۰ بد | ۵۰۰ تا ۶۵۰ متوسط | ۶۵۰ تا ۹۰۰ خوب | بالای ۹۰۰ خیلی خوب",
       render: () => (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label className={labelClass}>شناسه آیدی کاربر</label>
+              <label className={labelClass}>شماره تماس یا شناسه آیدی کاربر (یکی کافی است)</label>
               <input
                 type="text"
                 value={drafts.call.user_id}
                 onChange={(e) => updateDraft("call", { user_id: e.target.value })}
-                placeholder="شناسه کاربر در صرافی"
+                placeholder="شماره تماس (مثلاً 0912...) یا شناسه آیدی کاربر"
                 className={inputClass}
               />
             </div>
 
             <div>
               <label className={labelClass}>نتیجه تماس</label>
-              <div className="flex gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => updateDraft("call", { outcome: "success" })}
-                  className={`flex-1 rounded-xl border py-2.5 text-xs font-bold ${
+                  className={`rounded-xl border py-2.5 text-xs font-bold ${
                     drafts.call.outcome === "success"
                       ? "border-emerald-500 bg-emerald-600 text-white"
                       : "border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
@@ -282,8 +305,19 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
                 </button>
                 <button
                   type="button"
+                  onClick={() => updateDraft("call", { outcome: "followup" })}
+                  className={`rounded-xl border py-2.5 text-xs font-bold ${
+                    drafts.call.outcome === "followup"
+                      ? "border-sky-500 bg-sky-600 text-white"
+                      : "border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                  }`}
+                >
+                  نیاز به پیگیری مجدد
+                </button>
+                <button
+                  type="button"
                   onClick={() => updateDraft("call", { outcome: "failed" })}
-                  className={`flex-1 rounded-xl border py-2.5 text-xs font-bold ${
+                  className={`rounded-xl border py-2.5 text-xs font-bold ${
                     drafts.call.outcome === "failed"
                       ? "border-zinc-500 bg-zinc-700 text-white"
                       : "border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
@@ -295,10 +329,12 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
             </div>
           </div>
 
-          {drafts.call.outcome === "success" && (
+          {(drafts.call.outcome === "success" || drafts.call.outcome === "followup") && (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <label className={labelClass}>موضوع تماس موفق</label>
+                <label className={labelClass}>
+                  موضوع تماس ({drafts.call.outcome === "followup" ? "نیاز به پیگیری مجدد" : "موفق"})
+                </label>
                 <select
                   value={drafts.call.topic}
                   onChange={(e) => updateDraft("call", { topic: e.target.value })}
@@ -310,6 +346,15 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
                     </option>
                   ))}
                 </select>
+                {drafts.call.topic === "سایر" && (
+                  <input
+                    type="text"
+                    value={drafts.call.topic_other}
+                    onChange={(e) => updateDraft("call", { topic_other: e.target.value })}
+                    placeholder="توضیح موضوع سایر (اختیاری)"
+                    className={`${inputClass} mt-2`}
+                  />
+                )}
               </div>
               <div>
                 <label className={labelClass}>طول تماس</label>
@@ -324,6 +369,15 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
                     </option>
                   ))}
                 </select>
+                {drafts.call.duration === "سایر" && (
+                  <input
+                    type="text"
+                    value={drafts.call.duration_other}
+                    onChange={(e) => updateDraft("call", { duration_other: e.target.value })}
+                    placeholder="توضیح مدت زمان تماس (اختیاری)"
+                    className={`${inputClass} mt-2`}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -333,16 +387,23 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
             disabled={savingKey === "call"}
             onClick={() => {
               const cat: ActivityCategory =
-                drafts.call.outcome === "success" ? "call_success" : "call_failed";
+                drafts.call.outcome === "success"
+                  ? "call_success"
+                  : drafts.call.outcome === "followup"
+                  ? "call_followup"
+                  : "call_failed";
               const payload: Record<string, string> =
-                cat === "call_success"
-                  ? {
+                cat === "call_failed"
+                  ? { user_id: drafts.call.user_id, outcome: "ناموفق" }
+                  : {
                       user_id: drafts.call.user_id,
-                      outcome: "موفق",
+                      outcome: cat === "call_followup" ? "نیاز به پیگیری مجدد" : "موفق",
                       topic: drafts.call.topic,
+                      topic_other: drafts.call.topic === "سایر" ? drafts.call.topic_other : "",
                       duration: drafts.call.duration,
-                    }
-                  : { user_id: drafts.call.user_id, outcome: "ناموفق" };
+                      duration_other:
+                        drafts.call.duration === "سایر" ? drafts.call.duration_other : "",
+                    };
               submitActivity("call", cat, payload);
             }}
             className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-60"
@@ -418,21 +479,73 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
     },
     {
       key: "kyc",
-      title: "۴. بررسی احراز هویت",
+      title: "۴. بررسی احراز هویت (تایید / رد)",
       tierCategory: "kyc",
       hint: "خوب: روزانه >۳ | ماهیانه >۹۰ (شیفت شب ۳ امتیاز، روزانه ۱ امتیاز)",
       render: () => (
         <div className="space-y-4">
-          <div className="max-w-md">
-            <label className={labelClass}>شناسه آیدی کاربر</label>
-            <input
-              type="text"
-              value={drafts.kyc.user_id}
-              onChange={(e) => updateDraft("kyc", { user_id: e.target.value })}
-              placeholder="شناسه کاربر احراز هویت شده"
-              className={inputClass}
-            />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div>
+              <label className={labelClass}>شناسه آیدی کاربر</label>
+              <input
+                type="text"
+                value={drafts.kyc.user_id}
+                onChange={(e) => updateDraft("kyc", { user_id: e.target.value })}
+                placeholder="شناسه کاربر بررسی‌شده"
+                className={inputClass}
+              />
+            </div>
+
+            <div>
+              <label className={labelClass}>وضعیت احراز هویت</label>
+              <div className="grid grid-cols-2 gap-2">
+                {KYC_STATUS_OPTIONS.map((st) => {
+                  const active = drafts.kyc.kyc_status === st;
+                  const isApproved = st === "تایید شد";
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() =>
+                        updateDraft("kyc", {
+                          kyc_status: st,
+                          reject_reason: isApproved ? "" : drafts.kyc.reject_reason,
+                        })
+                      }
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl border py-2.5 text-xs font-bold transition-colors ${
+                        active
+                          ? isApproved
+                            ? "border-emerald-500 bg-emerald-600 text-white"
+                            : "border-red-500 bg-red-600 text-white"
+                          : "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                      }`}
+                    >
+                      {isApproved ? (
+                        <CheckCircle2 className="h-4 w-4" />
+                      ) : (
+                        <XCircle className="h-4 w-4" />
+                      )}
+                      {st}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
+
+          {drafts.kyc.kyc_status === "رد شد" && (
+            <div>
+              <label className={labelClass}>دلیل رد احراز هویت (الزامی)</label>
+              <textarea
+                rows={2}
+                value={drafts.kyc.reject_reason}
+                onChange={(e) => updateDraft("kyc", { reject_reason: e.target.value })}
+                placeholder="دلیل دقیق رد شدن مدارک یا احراز هویت کاربر را بنویسید..."
+                className={inputClass}
+              />
+            </div>
+          )}
+
           <button
             type="button"
             disabled={savingKey === "kyc"}
@@ -516,6 +629,15 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
                   </option>
                 ))}
               </select>
+              {drafts.account_check.pages_range === "سایر" && (
+                <input
+                  type="text"
+                  value={drafts.account_check.pages_other}
+                  onChange={(e) => updateDraft("account_check", { pages_other: e.target.value })}
+                  placeholder="توضیح سایر (اختیاری)"
+                  className={`${inputClass} mt-2`}
+                />
+              )}
             </div>
           </div>
           <button
@@ -726,22 +848,26 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
             </div>
             <div>
               <label className={labelClass}>نوع معامله</label>
-              <div className="flex gap-2">
+              <select
+                value={drafts.portfolio.trade_type}
+                onChange={(e) => updateDraft("portfolio", { trade_type: e.target.value })}
+                className={inputClass}
+              >
                 {PORTFOLIO_TRADE_TYPES.map((tt) => (
-                  <button
-                    key={tt}
-                    type="button"
-                    onClick={() => updateDraft("portfolio", { trade_type: tt })}
-                    className={`flex-1 rounded-xl border py-2.5 text-xs font-bold ${
-                      drafts.portfolio.trade_type === tt
-                        ? "border-indigo-500 bg-indigo-600 text-white"
-                        : "border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
-                    }`}
-                  >
+                  <option key={tt} value={tt}>
                     {tt}
-                  </button>
+                  </option>
                 ))}
-              </div>
+              </select>
+              {drafts.portfolio.trade_type === "سایر" && (
+                <input
+                  type="text"
+                  value={drafts.portfolio.trade_type_other}
+                  onChange={(e) => updateDraft("portfolio", { trade_type_other: e.target.value })}
+                  placeholder="توضیح نوع معامله سایر (اختیاری)"
+                  className={`${inputClass} mt-2`}
+                />
+              )}
             </div>
           </div>
           <button
@@ -868,8 +994,18 @@ export function ActivityForms({ mySummary, onActivitySaved }: ActivityFormsProps
         {sections.map((sec) => {
           const isOpen = openKey === sec.key;
           const cat = sec.tierCategory;
-          const dailyVal = cat && mySummary ? mySummary.dailyCounts[cat] : 0;
-          const monthlyVal = cat && mySummary ? mySummary.monthlyCounts[cat] : 0;
+          const dailyVal =
+            cat && mySummary
+              ? cat === "call_success"
+                ? mySummary.dailyCounts.call_success + mySummary.dailyCounts.call_followup
+                : mySummary.dailyCounts[cat]
+              : 0;
+          const monthlyVal =
+            cat && mySummary
+              ? cat === "call_success"
+                ? mySummary.monthlyCounts.call_success + mySummary.monthlyCounts.call_followup
+                : mySummary.monthlyCounts[cat]
+              : 0;
           const dailyTier: TierLevel =
             cat && mySummary && !sec.monthlyOnly ? mySummary.dailyTiers[cat] : "none";
           const monthlyTier: TierLevel = cat && mySummary ? mySummary.monthlyTiers[cat] : "none";

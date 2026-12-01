@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession, hashPassword } from "@/lib/auth";
+import { getAdminSession, hashPassword } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
+    const admin = await getAdminSession();
+    if (!admin) {
+      return NextResponse.json(
+        { error: "نشست ادمین معتبر نیست — لطفاً مجدد وارد پنل /admin شوید." },
+        { status: 403 }
+      );
     }
 
     const sb = getSupabaseAdmin();
@@ -27,9 +30,12 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
-      return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
+    const admin = await getAdminSession();
+    if (!admin) {
+      return NextResponse.json(
+        { error: "نشست ادمین معتبر نیست — لطفاً مجدد وارد پنل /admin شوید." },
+        { status: 403 }
+      );
     }
 
     const body = await req.json();

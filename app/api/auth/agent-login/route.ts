@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
-import { setSessionCookie, verifyPassword } from "@/lib/auth";
+import { attachSessionCookie, verifyPassword } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
@@ -37,14 +37,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    await setSessionCookie({
-      role: "agent",
-      agentId: agent.id,
-      username: agent.username,
-      displayName: agent.display_name,
-    });
-
-    return NextResponse.json({
+    const res = NextResponse.json({
       ok: true,
       user: {
         role: "agent",
@@ -53,6 +46,13 @@ export async function POST(req: NextRequest) {
         displayName: agent.display_name,
         isNightShift: agent.is_night_shift,
       },
+    });
+
+    return attachSessionCookie(res, {
+      role: "agent",
+      agentId: agent.id,
+      username: agent.username,
+      displayName: agent.display_name,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "خطای ورود";

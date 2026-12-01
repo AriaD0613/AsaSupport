@@ -25,7 +25,6 @@ export function getSupabaseAdmin(): SupabaseClient {
   return cachedClient;
 }
 
-// خواندن کامل رکوردهای فعالیت بدون محدودیت ۱۰۰۰ ردیفی پیش‌فرض Supabase
 export async function fetchAllActivitiesInRange(params: {
   startDate: string;
   endDate: string;
@@ -95,4 +94,51 @@ export async function fetchAllAdjustmentsInRange(params: {
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data || []) as AdjustmentRecord[];
+}
+
+export interface CallListEntryRecord {
+  id: string;
+  agent_id: string;
+  customer_name: string;
+  phone_number: string;
+  plan_note: string;
+  tehran_date: string;
+  jalali_date: string;
+  tehran_time: string;
+  created_at: string;
+}
+
+export async function fetchAllCallListEntriesInRange(params: {
+  startDate: string;
+  endDate: string;
+  agentId?: string;
+}): Promise<CallListEntryRecord[]> {
+  const sb = getSupabaseAdmin();
+  const pageSize = 1000;
+  let from = 0;
+  const all: CallListEntryRecord[] = [];
+
+  while (true) {
+    let query = sb
+      .from("call_list_entries")
+      .select("id, agent_id, customer_name, phone_number, plan_note, tehran_date, jalali_date, tehran_time, created_at")
+      .gte("tehran_date", params.startDate)
+      .lte("tehran_date", params.endDate)
+      .order("created_at", { ascending: false })
+      .range(from, from + pageSize - 1);
+
+    if (params.agentId && params.agentId !== "all") {
+      query = query.eq("agent_id", params.agentId);
+    }
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) break;
+
+    all.push(...(data as CallListEntryRecord[]));
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return all;
 }

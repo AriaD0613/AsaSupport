@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { ensureAppSettings, getSession } from "@/lib/auth";
 import {
   fetchAllActivitiesInRange,
@@ -10,9 +10,9 @@ import { calculateAgentPerformance, rankAgentSummaries } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
-    const session = await getSession();
+    const session = await getSession(req);
     if (!session) {
       return NextResponse.json({ error: "لطفاً ابتدا وارد شوید." }, { status: 401 });
     }
@@ -29,7 +29,6 @@ export async function GET() {
 
     if (agentsErr) throw new Error(agentsErr.message);
 
-    // برای اطمینان از محاسبه دقیق «امروز» حتی اگر تاریخ امروز خارج از بازه انتخابی ادمین باشد
     const queryStart =
       now.tehranDate < settings.active_start_date ? now.tehranDate : settings.active_start_date;
     const queryEnd =
@@ -78,7 +77,6 @@ export async function GET() {
         manualAdjustmentsSum: adjSumByAgent.get(agent.id) || 0,
       });
 
-      // اگر امروز خارج از بازه تنظیم‌شده ادمین بود، آمار روزانه را همچنان دقیق نمایش بده
       const extraToday = todayOnlyByAgent.get(agent.id) || [];
       if (extraToday.length > 0) {
         for (const act of extraToday) {

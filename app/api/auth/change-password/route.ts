@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession, hashPassword, verifyPassword } from "@/lib/auth";
+import { getAgentSession, hashPassword, verifyPassword } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "agent" || !session.agentId) {
+    const session = await getAgentSession();
+    if (!session || !session.agentId) {
       return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 401 });
     }
 

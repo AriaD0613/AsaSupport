@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureAppSettings, getSession } from "@/lib/auth";
+import { ensureAppSettings, getAdminSession } from "@/lib/auth";
 import {
   fetchAllActivitiesInRange,
   fetchAllAdjustmentsInRange,
+  fetchAllCallListEntriesInRange,
   getSupabaseAdmin,
 } from "@/lib/supabase-server";
 import { formatCapitalMillions, getTehranNow, parseJalaliToIso } from "@/lib/jalali";
@@ -19,15 +20,15 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
+    const admin = await getAdminSession();
+    if (!admin) {
       return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
     }
 
     const { searchParams } = new URL(req.url);
     const settings = await ensureAppSettings();
 
-    const mode = searchParams.get("mode") || "activities"; // activities | ranking
+    const mode = searchParams.get("mode") || "activities"; // activities | ranking | call_lists
     const agentId = searchParams.get("agentId") || "all";
     const startJalaliInput = searchParams.get("startJalali") || settings.active_start_jalali;
     const endJalaliInput = searchParams.get("endJalali") || settings.active_end_jalali;
@@ -46,6 +47,48 @@ export async function GET(req: NextRequest) {
     if (error) throw new Error(error.message);
 
     const agentMap = new Map((agents || []).map((a) => [a.id, a]));
+
+    if (mode === "call_lists") {
+      const entries = await fetchAllCallListEntriesInRange({
+        startDate: startParsed.iso,
+        endDate: endParsed.iso,
+        agentId,
+      });
+
+      const headers = [
+        "ردیف",
+        "نام پشتیبان",
+        "تاریخ شمسی",
+        "ساعت ثبت",
+        "اسم کاربر",
+        "شماره تماس کاربر",
+        "برنامه‌ای که برای کاربر دارند",
+      ];
+
+      const rows = entries.map((e, idx) => {
+        const ag = agentMap.get(e.agent_id);
+        return [
+          idx + 1,
+          ag?.display_name || "حذف شده",
+          e.jalali_date,
+          e.tehran_time,
+          e.customer_name,
+          e.phone_number,
+          e.plan_note,
+        ];
+      });
+
+      const csv = buildPersianCsv(headers, rows);
+      const fileName = `AsaSupport-CallList-${startParsed.jalali.replaceAll("/", "-")}-to-${endParsed.jalali.replaceAll("/", "-")}.csv`;
+
+      return new NextResponse(csv, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${fileName}"`,
+        },
+      });
+    }
 
     if (mode === "ranking") {
       const [activities, adjustments] = await Promise.all([
@@ -117,7 +160,6 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // حالت ریزفعالیت‌ها (تکی یا همه پشتیبان‌ها)
     const activities = await fetchAllActivitiesInRange({
       startDate: startParsed.iso,
       endDate: endParsed.iso,
@@ -134,15 +176,24 @@ export async function GET(req: NextRequest) {
       "بخش فعالیت",
       "مقدار عددی",
       "جزئیات کامل",
-      "شناسه کاربر / نام مشتری",
+      "شماره تماس / شناسه کاربر / نام مشتری",
       "موضوع / عنوان / رمزارز",
       "وضعیت / مدت / نوع / صفحات",
-      "توضیحات / تاریخ ثبتی",
+      "دلیل رد / توضیحات / تاریخ ثبتی",
     ];
 
     const rows = activities.map((act, idx) => {
       const ag = agentMap.get(act.agent_id);
       const p = act.payload || {};
+      const topicVal =
+        p.topic === "سایر" && p.topic_other ? `سایر (${p.topic_other})` : p.topic;
+      const durationVal =
+        p.duration === "سایر" && p.duration_other ? `سایر (${p.duration_other})` : p.duration;
+      const pagesVal =
+        p.pages_range === "سایر" && p.pages_other ? `سایر (${p.pages_other})` : p.pages_range;
+      const tradeVal =
+        p.trade_type === "سایر" && p.trade_type_other ? `سایر (${p.trade_type_other})` : p.trade_type;
+
       return [
         idx + 1,
         ag?.display_name || "حذف شده",
@@ -154,9 +205,9 @@ export async function GET(req: NextRequest) {
         act.numeric_value,
         formatPayloadSummary(act.category, p, Number(act.numeric_value || 1)),
         p.user_id || p.customer_name || p.site_name || p.task_name || "-",
-        p.topic || p.ticket_title || p.coin_name || "-",
-        p.status || p.duration || p.pages_range || p.trade_type || p.amount || "-",
-        p.description || p.exact_date || "-",
+        topicVal || p.ticket_title || p.coin_name || "-",
+        p.kyc_status || p.status || durationVal || pagesVal || tradeVal || p.amount || "-",
+        p.reject_reason || p.description || p.exact_date || "-",
       ];
     });
 

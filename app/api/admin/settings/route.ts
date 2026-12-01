@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureAppSettings, getSession, hashPassword, verifyPassword } from "@/lib/auth";
+import { ensureAppSettings, getAdminSession, hashPassword, verifyPassword } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
 import { parseJalaliToIso } from "@/lib/jalali";
 
@@ -7,8 +7,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
+    const admin = await getAdminSession();
+    if (!admin) {
       return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
     }
     const settings = await ensureAppSettings();
@@ -26,8 +26,8 @@ export async function GET() {
 
 export async function PATCH(req: NextRequest) {
   try {
-    const session = await getSession();
-    if (!session || session.role !== "admin") {
+    const admin = await getAdminSession();
+    if (!admin) {
       return NextResponse.json({ error: "دسترسی غیرمجاز" }, { status: 403 });
     }
 
@@ -37,7 +37,6 @@ export async function PATCH(req: NextRequest) {
       updated_at: new Date().toISOString(),
     };
 
-    // تغییر بازه تاریخی سراسری نمودارها و محاسبات برای همه پشتیبان‌ها
     if (body.active_start_jalali && body.active_end_jalali) {
       const startParsed = parseJalaliToIso(String(body.active_start_jalali));
       const endParsed = parseJalaliToIso(String(body.active_end_jalali));
@@ -59,7 +58,6 @@ export async function PATCH(req: NextRequest) {
       updates.active_end_jalali = endParsed.jalali;
     }
 
-    // تغییر رمز عبور ادمین
     if (body.new_admin_password) {
       const current = String(body.current_admin_password || "");
       const nextPass = String(body.new_admin_password || "");
