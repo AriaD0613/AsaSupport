@@ -8,13 +8,17 @@ import {
   Download,
   Edit3,
   Phone,
+  PhoneCall,
+  PhoneOff,
   Plus,
+  RotateCcw,
   Save,
   Search,
   Trash2,
   User,
   X,
 } from "lucide-react";
+import { CALL_DURATIONS, CALL_TOPICS } from "@/lib/form-options";
 import { broadcastLiveUpdate } from "@/lib/supabase-browser";
 
 export interface CallListItem {
@@ -28,6 +32,11 @@ export interface CallListItem {
   tehran_date: string;
   jalali_date: string;
   tehran_time: string;
+  is_called?: boolean;
+  call_category?: string | null;
+  call_topic?: string | null;
+  call_duration?: string | null;
+  activity_id?: string | null;
 }
 
 interface AgentOption {
@@ -40,6 +49,7 @@ interface CallListPanelProps {
   scope: "agent" | "admin";
   currentAgentId?: string;
   refreshSignal?: number;
+  onActivityChanged?: () => Promise<void>;
 }
 
 const CALL_LIST_DRAFT_KEY = "asasupport_call_list_draft_v1";
@@ -48,6 +58,7 @@ export function CallListPanel({
   scope,
   currentAgentId,
   refreshSignal = 0,
+  onActivityChanged,
 }: CallListPanelProps) {
   const [subTab, setSubTab] = useState<"daily" | "monthly">("daily");
   const [dailyEntries, setDailyEntries] = useState<CallListItem[]>([]);
@@ -57,7 +68,6 @@ export function CallListPanel({
   const [todayJalali, setTodayJalali] = useState("");
   const [loading, setLoading] = useState(true);
 
-  // فرم ثبت تماس روزانه
   const [customerName, setCustomerName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [planNote, setPlanNote] = useState("");
@@ -65,11 +75,11 @@ export function CallListPanel({
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // فیلتر و جستجو
   const [filterAgentId, setFilterAgentId] = useState("all");
+  const [filterStatus, setFilterStatus] = useState<"all" | "called" | "not_called">("all");
   const [searchTerm, setSearchTerm] = useState("");
 
-  // ویرایش رکورد
+  // ویرایش مشخصات ردیف
   const [editingItem, setEditingItem] = useState<CallListItem | null>(null);
   const [editForm, setEditForm] = useState({
     customer_name: "",
@@ -77,12 +87,30 @@ export function CallListPanel({
     plan_note: "",
   });
 
+  // مودال ثبت نتیجه تماس روی ردیف (مستقیم وارد فعالیت‌های روزانه می‌شود)
+  const [callingItem, setCallingItem] = useState<CallListItem | null>(null);
+  const [callSaving, setCallSaving] = useState(false);
+  const [callForm, setCallForm] = useState<{
+    user_id: string;
+    outcome: "success" | "followup" | "failed";
+    topic: string;
+    topic_other: string;
+    duration: string;
+    duration_other: string;
+  }>({
+    user_id: "",
+    outcome: "success",
+    topic: CALL_TOPICS[0],
+    topic_other: "",
+    duration: CALL_DURATIONS[0],
+    duration_other: "",
+  });
+
   const panelHeaders = {
     "Content-Type": "application/json",
     "x-panel-scope": scope,
   };
 
-  // بارگذاری پیش‌نویس ذخیره خودکار
   useEffect(() => {
     try {
       const raw = localStorage.getItem(CALL_LIST_DRAFT_KEY);
@@ -165,6 +193,102 @@ export function CallListPanel({
     }
   };
 
+  const openLogCallModal = (item: CallListItem) => {
+    const initialOutcome: "success" | "followup" | "failed" =
+      item.call_category === "call_followup"
+        ? "followup"
+        : item.call_category === "call_failed"
+        ? "failed"
+        : "success";
+
+    const existingTopic = item.call_topic || CALL_TOPICS[0];
+    const isKnownTopic = (CALL_TOPICS as readonly string[]).includes(existingTopic);
+    const existingDur = item.call_duration || CALL_DURATIONS[0];
+    const isKnownDur = (CALL_DURATIONS as readonly string[]).includes(existingDur);
+
+    setCallForm({
+      user_id: item.phone_number,
+      outcome: initialOutcome,
+      topic: isKnownTopic ? existingTopic : "سایر",
+      topic_other: isKnownTopic
+        ? ""
+        : existingTopic.replace(/^سایر\s*\((.*)\)$/, "$1"),
+      duration: isKnownDur ? existingDur : "سایر",
+      duration_other: isKnownDur
+        ? ""
+        : existingDur.replace(/^سایر\s*\((.*)\)$/, "$1"),
+    });
+    setCallingItem(item);
+  };
+
+  const handleLogCallSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!callingItem) return;
+    setCallSaving(true);
+    setMsg(null);
+    try {
+      const res = await fetch(`/api/call-lists/${callingItem.id}?scope=${scope}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: panelHeaders,
+        body: JSON.stringify({
+          action: "log_call",
+          user_id: callForm.user_id,
+          outcome: callForm.outcome,
+          topic: callForm.topic,
+          topic_other: callForm.topic_other,
+          duration: callForm.duration,
+          duration_other: callForm.duration_other,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setMsg({ type: "err", text: data.error || "خطا در ثبت نتیجه تماس" });
+        return;
+      }
+      setCallingItem(null);
+      setMsg({
+        type: "ok",
+        text: "تماس ثبت شد و به‌صورت خودکار در فعالیت‌های روزانه و نمودار شما لحاظ گردید.",
+      });
+      await fetchCallLists();
+      await onActivityChanged?.();
+      broadcastLiveUpdate();
+    } catch {
+      setMsg({ type: "err", text: "خطا در ارتباط با سرور" });
+    } finally {
+      setCallSaving(false);
+    }
+  };
+
+  const handleMarkNotCalled = async (item: CallListItem) => {
+    if (
+      !window.confirm(
+        `وضعیت تماس با «${item.customer_name}» به «گرفته نشده» برگردد و از لیست فعالیت‌های روزانه حذف شود؟`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/call-lists/${item.id}?scope=${scope}`, {
+      method: "PATCH",
+      credentials: "include",
+      headers: panelHeaders,
+      body: JSON.stringify({ action: "mark_not_called" }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setMsg({ type: "err", text: data.error || "خطا در تغییر وضعیت" });
+      return;
+    }
+    setMsg({
+      type: "ok",
+      text: "وضعیت به «گرفته نشده» تغییر کرد و فعالیت مرتبط از آمار روزانه برداشته شد.",
+    });
+    await fetchCallLists();
+    await onActivityChanged?.();
+    broadcastLiveUpdate();
+  };
+
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingItem) return;
@@ -200,10 +324,14 @@ export function CallListPanel({
   };
 
   const activeList = subTab === "daily" ? dailyEntries : monthlyEntries;
+  const calledCount = activeList.filter((i) => i.is_called).length;
+  const notCalledCount = activeList.length - calledCount;
   const normalizedQuery = searchTerm.trim().toLowerCase();
 
   const filteredList = activeList.filter((item) => {
     if (filterAgentId !== "all" && item.agent_id !== filterAgentId) return false;
+    if (filterStatus === "called" && !item.is_called) return false;
+    if (filterStatus === "not_called" && item.is_called) return false;
     if (!normalizedQuery) return true;
     return (
       item.customer_name.toLowerCase().includes(normalizedQuery) ||
@@ -213,12 +341,51 @@ export function CallListPanel({
     );
   });
 
+  const renderCallStatusBadge = (item: CallListItem) => {
+    if (!item.is_called) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-lg bg-zinc-500/15 px-2 py-1 text-[11px] font-bold text-zinc-600 dark:text-zinc-400">
+          <PhoneOff className="h-3 w-3" />
+          تماس گرفته نشده
+        </span>
+      );
+    }
+
+    const badgeStyle =
+      item.call_category === "call_followup"
+        ? "bg-sky-500/15 text-sky-600 dark:text-sky-400"
+        : item.call_category === "call_failed"
+        ? "bg-red-500/15 text-red-600 dark:text-red-400"
+        : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400";
+
+    const label =
+      item.call_category === "call_followup"
+        ? "نیاز به پیگیری مجدد"
+        : item.call_category === "call_failed"
+        ? "تماس ناموفق"
+        : "تماس موفق";
+
+    return (
+      <div className="space-y-1">
+        <span className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold ${badgeStyle}`}>
+          <PhoneCall className="h-3 w-3" />
+          {label}
+        </span>
+        {(item.call_topic || item.call_duration) && (
+          <div className="text-[10px] text-zinc-500 dark:text-zinc-400">
+            {[item.call_topic, item.call_duration].filter(Boolean).join(" • ")}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const inputCls =
     "w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-red-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100";
 
   return (
     <div className="space-y-6">
-      {/* فرم ثبت در لیست تماس روزانه */}
+      {/* فرم افزودن به لیست تماس روزانه */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -228,7 +395,7 @@ export function CallListPanel({
                 ثبت در لیست تماس روزانه
               </h2>
               <p className="text-xs text-zinc-500">
-                هر موردی که امروز ثبت شود، برای همه پشتیبان‌ها قابل مشاهده است و به‌صورت خودکار در لیست تماس ماهانه نیز جمع‌آوری می‌شود.
+                پس از افزودن کاربر، روی همان ردیف دکمه «ثبت تماس» را بزنید تا نتیجه تماس (موفق/پیگیری/ناموفق + موضوع و تایم) مستقیماً در فعالیت‌های روزانه ثبت شود.
               </p>
             </div>
           </div>
@@ -304,7 +471,7 @@ export function CallListPanel({
                   setPlanNote(e.target.value);
                   saveDraft({ customerName, phoneNumber, planNote: e.target.value });
                 }}
-                placeholder="مثال: معرفی طرح سرمایه‌گذاری جدید / پیگیری احراز هویت و شروع معامله..."
+                placeholder="مثال: معرفی طرح سرمایه‌گذاری جدید / پیگیری احراز هویت..."
                 className={inputCls}
               />
             </div>
@@ -334,7 +501,7 @@ export function CallListPanel({
         </form>
       </div>
 
-      {/* نمایش مشترک لیست تماس روزانه و ماهانه برای همه پشتیبان‌ها */}
+      {/* جدول مشترک لیست تماس روزانه و ماهانه */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -366,10 +533,16 @@ export function CallListPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+              گرفته شده: {calledCount.toLocaleString("fa-IR")}
+            </span>
+            <span className="rounded-lg bg-zinc-100 px-2.5 py-1 text-[11px] font-bold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              گرفته نشده: {notCalledCount.toLocaleString("fa-IR")}
+            </span>
             <span className="rounded-lg bg-zinc-100 px-2.5 py-1 text-[11px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
               {subTab === "daily"
-                ? `فقط تماس‌های امروز (${todayJalali})`
-                : `تجمیع خودکار بازه: ${range.startJalali} تا ${range.endJalali}`}
+                ? `امروز (${todayJalali})`
+                : `بازه: ${range.startJalali} تا ${range.endJalali}`}
             </span>
 
             {scope === "admin" && range.startJalali && range.endJalali && (
@@ -393,8 +566,8 @@ export function CallListPanel({
           </div>
         </div>
 
-        {/* نوار فیلتر و جستجو */}
-        <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+        {/* نوار جستجو و فیلترها */}
+        <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-4">
           <div className="relative md:col-span-2">
             <Search className="pointer-events-none absolute right-3 top-3 h-4 w-4 text-zinc-400" />
             <input
@@ -416,23 +589,35 @@ export function CallListPanel({
               </option>
             ))}
           </select>
+          <select
+            value={filterStatus}
+            onChange={(e) =>
+              setFilterStatus(e.target.value as "all" | "called" | "not_called")
+            }
+            className={inputCls}
+          >
+            <option value="all">همه وضعیت‌ها</option>
+            <option value="not_called">فقط تماس گرفته نشده</option>
+            <option value="called">فقط تماس گرفته شده</option>
+          </select>
         </div>
 
         {loading ? (
           <p className="py-10 text-center text-xs text-zinc-500">در حال بارگذاری لیست تماس...</p>
         ) : filteredList.length === 0 ? (
           <p className="py-10 text-center text-xs text-zinc-500">
-            موردی در {subTab === "daily" ? "لیست تماس امروز" : "لیست تماس ماهانه"} ثبت نشده است.
+            موردی در {subTab === "daily" ? "لیست تماس امروز" : "لیست تماس ماهانه"} یافت نشد.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-right text-xs">
               <thead>
                 <tr className="border-b border-zinc-200 text-zinc-500 dark:border-zinc-800">
-                  <th className="py-2.5 pl-3">پشتیبان ثبت‌کننده</th>
+                  <th className="py-2.5 pl-3">پشتیبان</th>
                   <th className="py-2.5 pl-3">اسم کاربر</th>
                   <th className="py-2.5 pl-3">شماره تماس</th>
-                  <th className="py-2.5 pl-3">برنامه‌ای که برای کاربر دارند</th>
+                  <th className="py-2.5 pl-3">برنامه</th>
+                  <th className="py-2.5 pl-3">وضعیت تماس</th>
                   <th className="py-2.5 pl-3">تاریخ و ساعت</th>
                   <th className="py-2.5">عملیات</th>
                 </tr>
@@ -458,15 +643,48 @@ export function CallListPanel({
                       >
                         {item.phone_number}
                       </td>
-                      <td className="min-w-[220px] py-3 pl-3 text-zinc-700 dark:text-zinc-300">
+                      <td className="min-w-[180px] py-3 pl-3 text-zinc-700 dark:text-zinc-300">
                         {item.plan_note}
+                      </td>
+                      <td className="whitespace-nowrap py-3 pl-3">
+                        {renderCallStatusBadge(item)}
                       </td>
                       <td className="whitespace-nowrap py-3 pl-3 font-mono text-[11px] text-zinc-500">
                         {item.jalali_date} — {item.tehran_time}
                       </td>
                       <td className="whitespace-nowrap py-3">
                         {canModify ? (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {!item.is_called ? (
+                              <button
+                                type="button"
+                                onClick={() => openLogCallModal(item)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                              >
+                                <PhoneCall className="h-3.5 w-3.5" />
+                                تماس گرفته شد
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openLogCallModal(item)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-sky-700"
+                                >
+                                  <PhoneCall className="h-3 w-3" />
+                                  ویرایش نتیجه
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkNotCalled(item)}
+                                  title="تغییر به تماس گرفته نشده و حذف از فعالیت‌های روزانه"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-bold text-amber-600 hover:bg-amber-500/20 dark:text-amber-400"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                  گرفته نشد
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -480,7 +698,6 @@ export function CallListPanel({
                               className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-bold hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
                             >
                               <Edit3 className="h-3 w-3" />
-                              ویرایش
                             </button>
                             <button
                               type="button"
@@ -488,7 +705,6 @@ export function CallListPanel({
                               className="inline-flex items-center gap-1 rounded-lg bg-red-500/10 px-2 py-1 text-[11px] font-bold text-red-500 hover:bg-red-500/20"
                             >
                               <Trash2 className="h-3 w-3" />
-                              حذف
                             </button>
                           </div>
                         ) : (
@@ -504,7 +720,161 @@ export function CallListPanel({
         )}
       </div>
 
-      {/* مودال ویرایش */}
+      {/* مودال ثبت نتیجه تماس (موفق / پیگیری مجدد / ناموفق + موضوع + طول تماس) */}
+      {callingItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={handleLogCallSubmit}
+            className="w-full max-w-lg space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+          >
+            <div className="flex items-center justify-between border-b border-zinc-200 pb-3 dark:border-zinc-800">
+              <div>
+                <h3 className="text-sm font-extrabold text-zinc-900 dark:text-zinc-100">
+                  ثبت تماس — {callingItem.customer_name}
+                </h3>
+                <p className="text-[11px] text-zinc-500">
+                  به‌صورت خودکار در لیست فعالیت‌های روزانه و نمودارهای شما ثبت می‌شود.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCallingItem(null)}
+                className="rounded-lg p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold">
+                شماره تماس یا شناسه آیدی کاربر
+              </label>
+              <input
+                required
+                dir="ltr"
+                value={callForm.user_id}
+                onChange={(e) => setCallForm((p) => ({ ...p, user_id: e.target.value }))}
+                className={`${inputCls} text-left font-mono`}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-bold">نتیجه تماس</label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCallForm((p) => ({ ...p, outcome: "success" }))}
+                  className={`rounded-xl border py-2.5 text-xs font-bold ${
+                    callForm.outcome === "success"
+                      ? "border-emerald-500 bg-emerald-600 text-white"
+                      : "border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                  }`}
+                >
+                  تماس موفق
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCallForm((p) => ({ ...p, outcome: "followup" }))}
+                  className={`rounded-xl border py-2.5 text-xs font-bold ${
+                    callForm.outcome === "followup"
+                      ? "border-sky-500 bg-sky-600 text-white"
+                      : "border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                  }`}
+                >
+                  نیاز به پیگیری مجدد
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCallForm((p) => ({ ...p, outcome: "failed" }))}
+                  className={`rounded-xl border py-2.5 text-xs font-bold ${
+                    callForm.outcome === "failed"
+                      ? "border-zinc-500 bg-zinc-700 text-white"
+                      : "border-zinc-300 bg-white text-zinc-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300"
+                  }`}
+                >
+                  تماس ناموفق
+                </button>
+              </div>
+            </div>
+
+            {(callForm.outcome === "success" || callForm.outcome === "followup") && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-bold">موضوع تماس</label>
+                  <select
+                    value={callForm.topic}
+                    onChange={(e) => setCallForm((p) => ({ ...p, topic: e.target.value }))}
+                    className={inputCls}
+                  >
+                    {CALL_TOPICS.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  {callForm.topic === "سایر" && (
+                    <input
+                      type="text"
+                      value={callForm.topic_other}
+                      onChange={(e) =>
+                        setCallForm((p) => ({ ...p, topic_other: e.target.value }))
+                      }
+                      placeholder="توضیح موضوع سایر (اختیاری)"
+                      className={`${inputCls} mt-2`}
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold">طول تماس</label>
+                  <select
+                    value={callForm.duration}
+                    onChange={(e) => setCallForm((p) => ({ ...p, duration: e.target.value }))}
+                    className={inputCls}
+                  >
+                    {CALL_DURATIONS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                  {callForm.duration === "سایر" && (
+                    <input
+                      type="text"
+                      value={callForm.duration_other}
+                      onChange={(e) =>
+                        setCallForm((p) => ({ ...p, duration_other: e.target.value }))
+                      }
+                      placeholder="توضیح مدت زمان (اختیاری)"
+                      className={`${inputCls} mt-2`}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCallingItem(null)}
+                className="rounded-xl border border-zinc-300 px-4 py-2 text-xs font-bold dark:border-zinc-700"
+              >
+                انصراف
+              </button>
+              <button
+                type="submit"
+                disabled={callSaving}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {callSaving ? "در حال ثبت..." : "ثبت در فعالیت‌های روزانه"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* مودال ویرایش مشخصات ردیف */}
       {editingItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <form
