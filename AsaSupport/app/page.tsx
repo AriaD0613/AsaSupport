@@ -438,6 +438,7 @@ export default function SupportPortalPage() {
             scope="agent"
             currentAgentId={user.agentId}
             refreshSignal={liveTick}
+            onActivityChanged={refreshAll}
           />
         )}
 
