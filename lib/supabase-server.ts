@@ -1,0 +1,98 @@
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { ActivityRecord } from "./scoring";
+
+let cachedClient: SupabaseClient | null = null;
+
+export function getSupabaseAdmin(): SupabaseClient {
+  if (cachedClient) return cachedClient;
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!url || !serviceKey) {
+    throw new Error(
+      "متغیرهای محیطی NEXT_PUBLIC_SUPABASE_URL و SUPABASE_SERVICE_ROLE_KEY تنظیم نشده‌اند."
+    );
+  }
+
+  cachedClient = createClient(url, serviceKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+
+  return cachedClient;
+}
+
+// خواندن کامل رکوردهای فعالیت بدون محدودیت ۱۰۰۰ ردیفی پیش‌فرض Supabase
+export async function fetchAllActivitiesInRange(params: {
+  startDate: string;
+  endDate: string;
+  agentId?: string;
+  category?: string;
+}): Promise<ActivityRecord[]> {
+  const sb = getSupabaseAdmin();
+  const pageSize = 1000;
+  let from = 0;
+  const all: ActivityRecord[] = [];
+
+  while (true) {
+    let query = sb
+      .from("activities")
+      .select("id, agent_id, category, payload, numeric_value, tehran_date, jalali_date, tehran_time, created_at")
+      .gte("tehran_date", params.startDate)
+      .lte("tehran_date", params.endDate)
+      .order("created_at", { ascending: false })
+      .range(from, from + pageSize - 1);
+
+    if (params.agentId && params.agentId !== "all") {
+      query = query.eq("agent_id", params.agentId);
+    }
+    if (params.category && params.category !== "all") {
+      query = query.eq("category", params.category);
+    }
+
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) break;
+
+    all.push(...(data as ActivityRecord[]));
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return all;
+}
+
+export interface AdjustmentRecord {
+  id: string;
+  agent_id: string;
+  points: number;
+  reason: string;
+  tehran_date: string;
+  jalali_date: string;
+  created_at: string;
+}
+
+export async function fetchAllAdjustmentsInRange(params: {
+  startDate: string;
+  endDate: string;
+  agentId?: string;
+}): Promise<AdjustmentRecord[]> {
+  const sb = getSupabaseAdmin();
+  let query = sb
+    .from("score_adjustments")
+    .select("*")
+    .gte("tehran_date", params.startDate)
+    .lte("tehran_date", params.endDate)
+    .order("created_at", { ascending: false });
+
+  if (params.agentId && params.agentId !== "all") {
+    query = query.eq("agent_id", params.agentId);
+  }
+
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return (data || []) as AdjustmentRecord[];
+}
