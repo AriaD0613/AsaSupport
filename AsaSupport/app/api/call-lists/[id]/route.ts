@@ -79,7 +79,7 @@ export async function PATCH(
 
       let activityId: string | null = existing.activity_id || null;
 
-      // اگر قبلاً برای این ردیف فعالیتی ثبت شده، همان را آپدیت کن تا رکورد تکراری نشود
+      // اگر قبلاً برای این ردیف فعالیتی ثبت شده، همان را آپدیت کن تا تکراری نشود
       if (activityId) {
         const { data: updatedAct } = await sb
           .from("activities")
@@ -122,7 +122,14 @@ export async function PATCH(
         category === "call_failed"
           ? null
           : topic === "سایر" && topicOther
-          ? `سایر (${topicOther})` : topic \vert{}\vert{} null;  const displayDuration = category === "call_failed" ? null : duration === "سایر" && durationOther ? `سایر (${durationOther})`
+          ? "سایر (" + topicOther + ")"
+          : topic || null;
+
+      const displayDuration =
+        category === "call_failed"
+          ? null
+          : duration === "سایر" && durationOther
+          ? "سایر (" + durationOther + ")"
           : duration || null;
 
       const { data: updatedEntry, error: updErr } = await sb
@@ -169,7 +176,9 @@ export async function PATCH(
 
     // ۳. ویرایش عادی مشخصات ردیف لیست تماس
     const customerName = String(body.customer_name ?? existing.customer_name).trim();
-    const phoneNumber = normalizeDigits(String(body.phone_number ?? existing.phone_number)).trim();
+    const phoneNumber = normalizeDigits(
+      String(body.phone_number ?? existing.phone_number)
+    ).trim();
     const planNote = String(body.plan_note ?? existing.plan_note).trim();
 
     if (!customerName || !phoneNumber || !planNote) {
