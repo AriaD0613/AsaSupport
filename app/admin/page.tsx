@@ -520,7 +520,11 @@ export default function AdminPanelPage() {
               پنل ادمین AsaSupport
             </h1>
             <p className="mt-1 text-xs text-zinc-500">
-              رمز پیش‌فرض اولیه: <code className="rounded bg-zinc-200 px-1.5 py-0.5 font-mono dark:bg-zinc-800">admin</code> (از داخل پنل قابل تغییر است)
+              رمز پیش‌فرض اولیه:{" "}
+              <code className="rounded bg-zinc-200 px-1.5 py-0.5 font-mono dark:bg-zinc-800">
+                admin
+              </code>{" "}
+              (از داخل پنل قابل تغییر است)
             </p>
           </div>
 
@@ -573,7 +577,11 @@ export default function AdminPanelPage() {
                 مدیریت AsaSupport
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
-                {nowInfo && <span>{nowInfo.weekdayFa} {nowInfo.jalaliVerbose}</span>}
+                {nowInfo && (
+                  <span>
+                    {nowInfo.weekdayFa} {nowInfo.jalaliVerbose}
+                  </span>
+                )}
                 <span>•</span>
                 <span className="inline-flex items-center gap-1 text-emerald-500">
                   <Radio className="h-3 w-3" />
@@ -658,7 +666,13 @@ export default function AdminPanelPage() {
           />
         )}
 
-        {tab === "call_list" && <CallListPanel scope="admin" refreshSignal={liveTick} />}
+        {tab === "call_list" && (
+          <CallListPanel
+            scope="admin"
+            refreshSignal={liveTick}
+            onActivityChanged={fetchCoreData}
+          />
+        )}
 
         {tab === "inspect" && (
           <div className="space-y-6">
@@ -1169,7 +1183,8 @@ export default function AdminPanelPage() {
                   className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700"
                 >
                   <Download className="h-4 w-4" />
-                  دانلود CSV ریزفعالیت‌ها ({csvAgentId === "all" ? "همه پشتیبان‌ها" : "پشتیبان انتخاب‌شده"})
+                  دانلود CSV ریزفعالیت‌ها (
+                  {csvAgentId === "all" ? "همه پشتیبان‌ها" : "پشتیبان انتخاب‌شده"})
                 </button>
 
                 <button
@@ -1221,11 +1236,21 @@ export default function AdminPanelPage() {
                           {r.totalScore.toLocaleString("fa-IR")}
                         </td>
                         <td className="py-3 pl-3">{r.autoScore.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{r.manualAdjustmentsSum.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{r.monthlyCounts.goftino.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{r.monthlyCounts.call_success.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{r.monthlyCounts.call_followup.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{formatCapitalMillions(r.monthlyCounts.capital)}</td>
+                        <td className="py-3 pl-3">
+                          {r.manualAdjustmentsSum.toLocaleString("fa-IR")}
+                        </td>
+                        <td className="py-3 pl-3">
+                          {r.monthlyCounts.goftino.toLocaleString("fa-IR")}
+                        </td>
+                        <td className="py-3 pl-3">
+                          {r.monthlyCounts.call_success.toLocaleString("fa-IR")}
+                        </td>
+                        <td className="py-3 pl-3">
+                          {r.monthlyCounts.call_followup.toLocaleString("fa-IR")}
+                        </td>
+                        <td className="py-3 pl-3">
+                          {formatCapitalMillions(r.monthlyCounts.capital)}
+                        </td>
                         <td className="py-3">{r.totalActivitiesCount.toLocaleString("fa-IR")}</td>
                       </tr>
                     ))}
