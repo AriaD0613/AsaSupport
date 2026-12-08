@@ -1,10 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureAppSettings, getAgentSession, getSession } from "@/lib/auth";
-import { fetchAllActivitiesInRange, getSupabaseAdmin } from "@/lib/supabase-server";
+import {
+  fetchAllActivitiesInRange,
+  getSupabaseAdmin,
+  upsertAttachment,
+} from "@/lib/supabase-server";
 import { getTehranNow, normalizeDigits, parseJalaliToIso } from "@/lib/jalali";
 import { ActivityCategory, CATEGORY_MAP } from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
+
+const CALL_CATEGORIES: ActivityCategory[] = [
+  "call_success",
+  "call_followup",
+  "call_failed",
+];
 
 export async function GET(req: NextRequest) {
   try {
@@ -66,6 +76,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "دسته‌بندی فعالیت نامعتبر است." }, { status: 400 });
     }
 
+    // تماس‌ها منحصراً باید از طریق تب «لیست تماس روزانه و ماهانه» ثبت شوند
+    if (CALL_CATEGORIES.includes(category)) {
+      return NextResponse.json(
+        {
+          error:
+            "ثبت، ویرایش و حذف تماس‌ها فقط از طریق تب «لیست تماس روزانه و ماهانه» انجام می‌شود.",
+        },
+        { status: 400 }
+      );
+    }
+
     const payload: Record<string, string> = {};
     if (body.payload && typeof body.payload === "object") {
       for (const [k, v] of Object.entries(body.payload)) {
@@ -93,15 +114,6 @@ export async function POST(req: NextRequest) {
     if (category === "goftino" && !payload.status) {
       payload.status = "کامل شده";
     }
-    if (
-      (category === "call_success" || category === "call_followup" || category === "call_failed") &&
-      !payload.user_id
-    ) {
-      return NextResponse.json(
-        { error: "وارد کردن شماره تماس یا شناسه آیدی کاربر الزامی است." },
-        { status: 400 }
-      );
-    }
     if (category === "capital" && !payload.user_id) {
       return NextResponse.json({ error: "شناسه آیدی کاربر الزامی است." }, { status: 400 });
     }
@@ -125,7 +137,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "عنوان تیکت و شناسه کاربر الزامی است." }, { status: 400 });
     }
     if (category === "account_check" && (!payload.user_id || !payload.pages_range)) {
-      return NextResponse.json({ error: "شناسه کاربر و تعداد صفحات گردش دارایی الزامی است." }, { status: 400 });
+      return NextResponse.json(
+        { error: "شناسه کاربر و تعداد صفحات گردش دارایی الزامی است." },
+        { status: 400 }
+      );
     }
     if (
       (category === "hash_check" || category === "withdraw_hash" || category === "account_charge") &&
@@ -146,6 +161,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "نام تسک و توضیح تسک الزامی است." }, { status: 400 });
     }
 
+    const imageData = typeof body.image_data === "string" ? body.image_data.trim() : "";
+    const hasImage = imageData.startsWith("data:image/");
+
     const now = getTehranNow();
     const sb = getSupabaseAdmin();
 
@@ -159,11 +177,16 @@ export async function POST(req: NextRequest) {
         tehran_date: now.tehranDate,
         jalali_date: now.jalaliDate,
         tehran_time: now.tehranTime,
+        has_image: hasImage,
       })
       .select("*")
       .single();
 
     if (error) throw new Error(error.message);
+
+    if (hasImage && data?.id) {
+      await upsertAttachment("activity", data.id, imageData);
+    }
 
     return NextResponse.json({ ok: true, activity: data });
   } catch (err: unknown) {

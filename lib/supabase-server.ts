@@ -30,18 +30,21 @@ export async function fetchAllActivitiesInRange(params: {
   endDate: string;
   agentId?: string;
   category?: string;
+  lightweight?: boolean;
 }): Promise<ActivityRecord[]> {
   const sb = getSupabaseAdmin();
   const pageSize = 1000;
   let from = 0;
   const all: ActivityRecord[] = [];
 
+  const selectCols = params.lightweight
+    ? "id, agent_id, category, payload, numeric_value, tehran_date, tehran_time, created_at"
+    : "id, agent_id, category, payload, numeric_value, tehran_date, jalali_date, tehran_time, has_image, created_at";
+
   while (true) {
     let query = sb
       .from("activities")
-      .select(
-        "id, agent_id, category, payload, numeric_value, tehran_date, jalali_date, tehran_time, created_at"
-      )
+      .select(selectCols)
       .gte("tehran_date", params.startDate)
       .lte("tehran_date", params.endDate)
       .order("created_at", { ascending: false })
@@ -58,7 +61,7 @@ export async function fetchAllActivitiesInRange(params: {
     if (error) throw new Error(error.message);
     if (!data || data.length === 0) break;
 
-    all.push(...(data as ActivityRecord[]));
+    all.push(...(data as unknown as ActivityRecord[]));
     if (data.length < pageSize) break;
     from += pageSize;
   }
@@ -104,6 +107,7 @@ export interface CallListEntryRecord {
   customer_name: string;
   phone_number: string;
   plan_note: string;
+  details_note: string;
   tehran_date: string;
   jalali_date: string;
   tehran_time: string;
@@ -112,6 +116,7 @@ export interface CallListEntryRecord {
   call_category: string | null;
   call_topic: string | null;
   call_duration: string | null;
+  has_image: boolean;
   activity_id: string | null;
 }
 
@@ -129,7 +134,7 @@ export async function fetchAllCallListEntriesInRange(params: {
     let query = sb
       .from("call_list_entries")
       .select(
-        "id, agent_id, customer_name, phone_number, plan_note, tehran_date, jalali_date, tehran_time, created_at, is_called, call_category, call_topic, call_duration, activity_id"
+        "id, agent_id, customer_name, phone_number, plan_note, details_note, tehran_date, jalali_date, tehran_time, created_at, is_called, call_category, call_topic, call_duration, has_image, activity_id"
       )
       .gte("tehran_date", params.startDate)
       .lte("tehran_date", params.endDate)
@@ -150,4 +155,39 @@ export async function fetchAllCallListEntriesInRange(params: {
   }
 
   return all;
+}
+
+export async function upsertAttachment(
+  entityType: "activity" | "call_list",
+  entityId: string,
+  dataUrl: string
+) {
+  if (!dataUrl.startsWith("data:image/")) {
+    throw new Error("فرمت تصویر معتبر نیست.");
+  }
+  if (dataUrl.length > 950_000) {
+    throw new Error("حجم تصویر بیش از حد مجاز است.");
+  }
+  const sb = getSupabaseAdmin();
+  const { error } = await sb.from("attachments").upsert(
+    {
+      entity_type: entityType,
+      entity_id: entityId,
+      data_url: dataUrl,
+    },
+    { onConflict: "entity_type,entity_id" }
+  );
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteAttachment(
+  entityType: "activity" | "call_list",
+  entityId: string
+) {
+  const sb = getSupabaseAdmin();
+  await sb
+    .from("attachments")
+    .delete()
+    .eq("entity_type", entityType)
+    .eq("entity_id", entityId);
 }

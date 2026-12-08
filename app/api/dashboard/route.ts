@@ -6,7 +6,12 @@ import {
   getSupabaseAdmin,
 } from "@/lib/supabase-server";
 import { getTehranNow } from "@/lib/jalali";
-import { calculateAgentPerformance, rankAgentSummaries } from "@/lib/scoring";
+import {
+  CATEGORIES,
+  calculateAgentPerformance,
+  getDailyTier,
+  rankAgentSummaries,
+} from "@/lib/scoring";
 
 export const dynamic = "force-dynamic";
 
@@ -17,17 +22,20 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "لطفاً ابتدا وارد شوید." }, { status: 401 });
     }
 
-    const settings = await ensureAppSettings();
-    const now = getTehranNow();
     const sb = getSupabaseAdmin();
+    const now = getTehranNow();
 
-    const { data: agents, error: agentsErr } = await sb
-      .from("agents")
-      .select("id, display_name, username, is_night_shift, is_active")
-      .eq("is_active", true)
-      .order("created_at", { ascending: true });
+    const [settings, agentsRes] = await Promise.all([
+      ensureAppSettings(),
+      sb
+        .from("agents")
+        .select("id, display_name, username, is_night_shift, is_active")
+        .eq("is_active", true)
+        .order("created_at", { ascending: true }),
+    ]);
 
-    if (agentsErr) throw new Error(agentsErr.message);
+    if (agentsRes.error) throw new Error(agentsRes.error.message);
+    const agents = agentsRes.data || [];
 
     const queryStart =
       now.tehranDate < settings.active_start_date ? now.tehranDate : settings.active_start_date;
@@ -35,7 +43,11 @@ export async function GET(req: NextRequest) {
       now.tehranDate > settings.active_end_date ? now.tehranDate : settings.active_end_date;
 
     const [allActivities, adjustments] = await Promise.all([
-      fetchAllActivitiesInRange({ startDate: queryStart, endDate: queryEnd }),
+      fetchAllActivitiesInRange({
+        startDate: queryStart,
+        endDate: queryEnd,
+        lightweight: true,
+      }),
       fetchAllAdjustmentsInRange({
         startDate: settings.active_start_date,
         endDate: settings.active_end_date,
@@ -68,7 +80,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const rawSummaries = (agents || []).map((agent) => {
+    const rawSummaries = agents.map((agent) => {
       const inRangeActs = activitiesByAgent.get(agent.id) || [];
       const summary = calculateAgentPerformance({
         agent,
@@ -83,6 +95,20 @@ export async function GET(req: NextRequest) {
           const val = act.category === "capital" ? Number(act.numeric_value || 0) : 1;
           summary.dailyCounts[act.category] += val;
           summary.todayActivitiesCount += 1;
+        }
+        const effCallDaily = summary.dailyCounts.call_success + summary.dailyCounts.call_followup;
+        const effCallMonthly =
+          summary.monthlyCounts.call_success + summary.monthlyCounts.call_followup;
+        for (const c of CATEGORIES) {
+          if (c.key === "call_success") {
+            summary.dailyTiers[c.key] = getDailyTier("call_success", effCallDaily, effCallMonthly);
+          } else {
+            summary.dailyTiers[c.key] = getDailyTier(
+              c.key,
+              summary.dailyCounts[c.key],
+              summary.monthlyCounts[c.key]
+            );
+          }
         }
       }
 

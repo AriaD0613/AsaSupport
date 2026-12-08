@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useState } from "react";
-import { X, Save } from "lucide-react";
+import { X, Save, Image as ImageIcon } from "lucide-react";
 import { ActivityCategory, ActivityRecord, CATEGORY_MAP } from "@/lib/scoring";
 import {
-  ACCOUNT_CHECK_PAGES,
+  ACCOUNT_CHECK_OPTIONS,
   CALL_DURATIONS,
   CALL_TOPICS,
   GOFTINO_STATUS_OPTIONS,
@@ -13,19 +13,30 @@ import {
   PORTFOLIO_TRADE_TYPES,
 } from "@/lib/form-options";
 import { formatCapitalMillions, normalizeDigits } from "@/lib/jalali";
+import { ImagePickerField } from "./ImagePickerField";
+import { ImageLightbox } from "./ImageLightbox";
 
 interface ActivityEditModalProps {
   activity: ActivityRecord;
+  scope: "agent" | "admin";
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
 
-export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditModalProps) {
+export function ActivityEditModal({
+  activity,
+  scope,
+  onClose,
+  onSaved,
+}: ActivityEditModalProps) {
   const [category, setCategory] = useState<ActivityCategory>(activity.category);
   const [payload, setPayload] = useState<Record<string, string>>({ ...(activity.payload || {}) });
   const [numericValue, setNumericValue] = useState<string>(String(activity.numeric_value ?? 1));
   const [jalaliDate, setJalaliDate] = useState<string>(activity.jalali_date);
   const [tehranTime, setTehranTime] = useState<string>(activity.tehran_time);
+  const [newImageData, setNewImageData] = useState<string>("");
+  const [removeImage, setRemoveImage] = useState<boolean>(false);
+  const [previewExisting, setPreviewExisting] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -39,23 +50,30 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
     setError("");
     try {
       const body: Record<string, unknown> = {
-        category,
         payload,
-        jalali_date: jalaliDate,
-        tehran_time: tehranTime,
       };
+      if (scope === "admin") {
+        body.category = category;
+        body.jalali_date = jalaliDate;
+        body.tehran_time = tehranTime;
+      }
       if (category === "capital") {
         const num = Number(normalizeDigits(numericValue));
         body.numeric_value = num;
         body.payload = { ...payload, amount_millions: String(num) };
       }
+      if (removeImage) {
+        body.remove_image = true;
+      } else if (newImageData) {
+        body.image_data = newImageData;
+      }
 
-      const res = await fetch(`/api/activities/${activity.id}`, {
+      const res = await fetch(`/api/activities/${activity.id}?scope=${scope}`, {
         method: "PATCH",
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          "x-panel-scope": "admin",
+          "x-panel-scope": scope,
         },
         body: JSON.stringify(body),
       });
@@ -92,29 +110,31 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
           </button>
         </div>
 
-        <div className="max-h-[65vh] space-y-3 overflow-y-auto pl-1">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-zinc-500">تاریخ شمسی</label>
-              <input
-                type="text"
-                dir="ltr"
-                value={jalaliDate}
-                onChange={(e) => setJalaliDate(e.target.value)}
-                className={`${inputCls} font-mono`}
-              />
+        <div className="max-h-[68vh] space-y-3 overflow-y-auto pl-1">
+          {scope === "admin" && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-500">تاریخ شمسی</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={jalaliDate}
+                  onChange={(e) => setJalaliDate(e.target.value)}
+                  className={`${inputCls} font-mono`}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-zinc-500">ساعت ثبت</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={tehranTime}
+                  onChange={(e) => setTehranTime(e.target.value)}
+                  className={`${inputCls} font-mono`}
+                />
+              </div>
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-zinc-500">ساعت ثبت</label>
-              <input
-                type="text"
-                dir="ltr"
-                value={tehranTime}
-                onChange={(e) => setTehranTime(e.target.value)}
-                className={`${inputCls} font-mono`}
-              />
-            </div>
-          </div>
+          )}
 
           {category === "goftino" && (
             <>
@@ -327,19 +347,19 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
               <div>
                 <label className="mb-1 block text-xs font-semibold text-zinc-500">تعداد صفحات گردش</label>
                 <select
-                  value={payload.pages_range || ACCOUNT_CHECK_PAGES[0]}
+                  value={payload.pages_range || ACCOUNT_CHECK_OPTIONS[0].value}
                   onChange={(e) => setField("pages_range", e.target.value)}
                   className={inputCls}
                 >
-                  {ACCOUNT_CHECK_PAGES.map((o) => (
-                    <option key={o} value={o}>{o}</option>
+                  {ACCOUNT_CHECK_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
                   ))}
                 </select>
                 {payload.pages_range === "سایر" && (
                   <input
                     value={payload.pages_other || ""}
                     onChange={(e) => setField("pages_other", e.target.value)}
-                    placeholder="توضیح سایر"
+                    placeholder="تعداد صفحات یا توضیح سایر"
                     className={`${inputCls} mt-2`}
                   />
                 )}
@@ -462,6 +482,43 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
               </div>
             </>
           )}
+
+          {/* جزئیات و عکس اختیاری */}
+          <div className="space-y-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-500">
+                جزئیات و توضیحات تکمیلی (اختیاری)
+              </label>
+              <textarea
+                rows={2}
+                value={payload.notes || ""}
+                onChange={(e) => setField("notes", e.target.value)}
+                placeholder="جزئیات اضافی..."
+                className={inputCls}
+              />
+            </div>
+
+            {activity.has_image && !removeImage && !newImageData && (
+              <button
+                type="button"
+                onClick={() => setPreviewExisting(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-3 py-1.5 text-xs font-bold text-sky-600 hover:bg-sky-500/25 dark:text-sky-400"
+              >
+                <ImageIcon className="h-3.5 w-3.5" />
+                مشاهده عکس فعلی
+              </button>
+            )}
+
+            <ImagePickerField
+              value={newImageData}
+              onChange={(url) => {
+                setNewImageData(url);
+                if (url) setRemoveImage(false);
+              }}
+              existingHasImage={Boolean(activity.has_image) && !removeImage}
+              onRemoveExisting={() => setRemoveImage(true)}
+            />
+          </div>
         </div>
 
         {error && (
@@ -489,6 +546,16 @@ export function ActivityEditModal({ activity, onClose, onSaved }: ActivityEditMo
           </button>
         </div>
       </div>
+
+      {previewExisting && (
+        <ImageLightbox
+          entityType="activity"
+          entityId={activity.id}
+          scope={scope}
+          title="عکس پیوست فعلی"
+          onClose={() => setPreviewExisting(false)}
+        />
+      )}
     </div>
   );
 }

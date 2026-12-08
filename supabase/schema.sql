@@ -1,4 +1,4 @@
--- اسکریپت کامل دیتابیس AsaSupport (نسخه 3 — نصب جدید)
+-- اسکریپت کامل دیتابیس AsaSupport (نسخه 4 — نصب جدید)
 
 create table if not exists public.app_settings (
   id int primary key default 1 check (id = 1),
@@ -44,6 +44,7 @@ create table if not exists public.activities (
   tehran_date date not null,
   jalali_date text not null,
   tehran_time text not null,
+  has_image boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -64,6 +65,7 @@ create table if not exists public.call_list_entries (
   customer_name text not null,
   phone_number text not null,
   plan_note text not null,
+  details_note text not null default '',
   tehran_date date not null,
   jalali_date text not null,
   tehran_time text not null,
@@ -71,9 +73,20 @@ create table if not exists public.call_list_entries (
   call_category text,
   call_topic text,
   call_duration text,
+  has_image boolean not null default false,
   activity_id uuid references public.activities(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
+);
+
+-- جدول جداگانه پیوست تصاویر (برای حفظ سرعت فوق‌العاده داشبورد و نمودارها)
+create table if not exists public.attachments (
+  id uuid primary key default gen_random_uuid(),
+  entity_type text not null check (entity_type in ('activity', 'call_list')),
+  entity_id uuid not null,
+  data_url text not null,
+  created_at timestamptz not null default now(),
+  unique (entity_type, entity_id)
 );
 
 create index if not exists idx_activities_agent_date on public.activities(agent_id, tehran_date desc);
@@ -81,12 +94,14 @@ create index if not exists idx_activities_date on public.activities(tehran_date 
 create index if not exists idx_adjustments_agent_date on public.score_adjustments(agent_id, tehran_date desc);
 create index if not exists idx_call_lists_date on public.call_list_entries(tehran_date desc);
 create index if not exists idx_call_lists_agent_date on public.call_list_entries(agent_id, tehran_date desc);
+create index if not exists idx_attachments_entity on public.attachments(entity_type, entity_id);
 
 alter table public.app_settings enable row level security;
 alter table public.agents enable row level security;
 alter table public.activities enable row level security;
 alter table public.score_adjustments enable row level security;
 alter table public.call_list_entries enable row level security;
+alter table public.attachments enable row level security;
 
 grant usage on schema public to anon, authenticated, service_role;
 
@@ -95,7 +110,8 @@ grant all privileges on table
   public.agents,
   public.activities,
   public.score_adjustments,
-  public.call_list_entries
+  public.call_list_entries,
+  public.attachments
 to service_role;
 
 grant all privileges on all sequences in schema public to service_role;

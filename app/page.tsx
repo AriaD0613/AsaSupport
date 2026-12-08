@@ -8,6 +8,8 @@ import {
   Calendar,
   CheckCircle2,
   ClipboardList,
+  Edit3,
+  Image as ImageIcon,
   KeyRound,
   LogOut,
   Moon,
@@ -16,11 +18,14 @@ import {
   Radio,
   RefreshCw,
   Shield,
+  Trash2,
 } from "lucide-react";
 import { ThemeToggleButton } from "@/components/ThemeProvider";
 import { LeaderboardView } from "@/components/LeaderboardView";
 import { ActivityForms } from "@/components/ActivityForms";
 import { CallListPanel } from "@/components/CallListPanel";
+import { ActivityEditModal } from "@/components/ActivityEditModal";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import {
   ActivityCategory,
   ActivityRecord,
@@ -49,6 +54,8 @@ interface NowInfo {
 
 type AgentTab = "leaderboard" | "register" | "call_list" | "history" | "password";
 
+const CALL_CATEGORIES = new Set<string>(["call_success", "call_followup", "call_failed"]);
+
 export default function SupportPortalPage() {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -64,6 +71,10 @@ export default function SupportPortalPage() {
   const [activeRange, setActiveRange] = useState({ startJalali: "", endJalali: "" });
   const [myActivities, setMyActivities] = useState<ActivityRecord[]>([]);
   const [historyCategory, setHistoryCategory] = useState<string>("all");
+  const [editingActivity, setEditingActivity] = useState<ActivityRecord | null>(null);
+  const [lightboxActivity, setLightboxActivity] = useState<ActivityRecord | null>(null);
+  const [historyMsg, setHistoryMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
   const [liveConnected, setLiveConnected] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [liveTick, setLiveTick] = useState(0);
@@ -71,6 +82,11 @@ export default function SupportPortalPage() {
   const [curPass, setCurPass] = useState("");
   const [newPass, setNewPass] = useState("");
   const [passMsg, setPassMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const liveConnectedRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const tabRef = useRef<AgentTab>(tab);
+  tabRef.current = tab;
 
   const fetchDashboard = useCallback(async () => {
     try {
@@ -102,12 +118,28 @@ export default function SupportPortalPage() {
     } catch {}
   }, [historyCategory]);
 
-  const refreshAll = useCallback(async () => {
-    setRefreshing(true);
-    await Promise.all([fetchDashboard(), fetchMyActivities()]);
-    setLiveTick((t) => t + 1);
-    setRefreshing(false);
-  }, [fetchDashboard, fetchMyActivities]);
+  // بهینه‌سازی سرعت: جلوگیری از درخواست‌های هم‌زمان تکراری و فقط خواندن دیتای تب فعال
+  const refreshAll = useCallback(
+    async (forceHistory = false) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      setRefreshing(true);
+      try {
+        const tasks: Promise<void>[] = [fetchDashboard()];
+        if (forceHistory || tabRef.current === "history") {
+          tasks.push(fetchMyActivities());
+        }
+        await Promise.all(tasks);
+        if (tabRef.current === "call_list") {
+          setLiveTick((t) => t + 1);
+        }
+      } finally {
+        inFlightRef.current = false;
+        setRefreshing(false);
+      }
+    },
+    [fetchDashboard, fetchMyActivities]
+  );
 
   const refreshRef = useRef(refreshAll);
   refreshRef.current = refreshAll;
@@ -130,34 +162,39 @@ export default function SupportPortalPage() {
     })();
   }, []);
 
+  // اصلاح کامل باگ کندی: اشتراک Realtime فقط یک‌بار برقرار می‌شود و هیچ لوپ قطع/وصلی ایجاد نمی‌کند
   useEffect(() => {
-    if (!user) return;
-    refreshAll();
+    if (!user?.agentId) return;
+    refreshRef.current(false);
 
     const unsub = subscribeLiveUpdates(
       () => {
-        refreshRef.current();
+        refreshRef.current(false);
       },
-      (connected) => setLiveConnected(connected)
+      (connected) => {
+        liveConnectedRef.current = connected;
+        setLiveConnected(connected);
+      }
     );
 
+    // فقط اگر اتصال Realtime قطع بود، هر ۱۵ ثانیه یکبار و فقط در تب فعال بروزرسانی کن
     const fallbackInterval = setInterval(() => {
-      if (document.visibilityState === "visible" && !liveConnected) {
-        refreshRef.current();
+      if (document.visibilityState === "visible" && !liveConnectedRef.current) {
+        refreshRef.current(false);
       }
-    }, 5000);
+    }, 15000);
 
     return () => {
       unsub();
       clearInterval(fallbackInterval);
     };
-  }, [user, liveConnected, refreshAll]);
+  }, [user?.agentId]);
 
   useEffect(() => {
-    if (user && tab === "history") {
+    if (user?.agentId && tab === "history") {
       fetchMyActivities();
     }
-  }, [user, tab, historyCategory, fetchMyActivities]);
+  }, [user?.agentId, tab, historyCategory, fetchMyActivities]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -199,7 +236,7 @@ export default function SupportPortalPage() {
   const handleToggleGoftinoStatus = async (act: ActivityRecord) => {
     const nextStatus =
       act.payload?.status === "در دست پیگیری" ? "کامل شده" : "در دست پیگیری";
-    const res = await fetch(`/api/activities/${act.id}`, {
+    const res = await fetch(`/api/activities/${act.id}?scope=agent`, {
       method: "PATCH",
       credentials: "include",
       headers: {
@@ -209,9 +246,36 @@ export default function SupportPortalPage() {
       body: JSON.stringify({ status: nextStatus }),
     });
     if (res.ok) {
-      await refreshAll();
+      await refreshAll(true);
       broadcastLiveUpdate();
     }
+  };
+
+  const handleDeleteActivity = async (act: ActivityRecord) => {
+    if (
+      !window.confirm(
+        `آیا از حذف کامل این تسک (${CATEGORY_MAP[act.category]?.shortLabel}) مطمئن هستید؟ این مورد از دیتابیس، نمودارها و امتیاز شما نیز حذف می‌شود.`
+      )
+    ) {
+      return;
+    }
+    setHistoryMsg(null);
+    const res = await fetch(`/api/activities/${act.id}?scope=agent`, {
+      method: "DELETE",
+      credentials: "include",
+      headers: { "x-panel-scope": "agent" },
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setHistoryMsg({ type: "err", text: data.error || "خطا در حذف تسک" });
+      return;
+    }
+    setHistoryMsg({
+      type: "ok",
+      text: "تسک با موفقیت از دیتابیس، نمودارها و امتیاز کل شما حذف شد.",
+    });
+    await refreshAll(true);
+    broadcastLiveUpdate();
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
@@ -357,7 +421,7 @@ export default function SupportPortalPage() {
                 <span>•</span>
                 <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                   <Radio className="h-3 w-3" />
-                  {liveConnected ? "آپدیت لحظه‌ای متصل" : "آپدیت خودکار ۵ ثانیه‌ای"}
+                  {liveConnected ? "آپدیت لحظه‌ای متصل" : "آپدیت خودکار فعال"}
                 </span>
               </div>
             </div>
@@ -366,7 +430,7 @@ export default function SupportPortalPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={refreshAll}
+              onClick={() => refreshAll(true)}
               title="بروزرسانی دستی"
               className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
             >
@@ -426,8 +490,9 @@ export default function SupportPortalPage() {
         {tab === "register" && (
           <ActivityForms
             mySummary={mySummary}
+            onGoToCallList={() => setTab("call_list")}
             onActivitySaved={async () => {
-              await refreshAll();
+              await refreshAll(true);
               broadcastLiveUpdate();
             }}
           />
@@ -437,8 +502,9 @@ export default function SupportPortalPage() {
           <CallListPanel
             scope="agent"
             currentAgentId={user.agentId}
+            mySummary={mySummary}
             refreshSignal={liveTick}
-            onActivityChanged={refreshAll}
+            onActivityChanged={() => refreshAll(true)}
           />
         )}
 
@@ -450,7 +516,7 @@ export default function SupportPortalPage() {
                   جزئیات فعالیت‌های ثبت‌شده شما ({myActivities.length.toLocaleString("fa-IR")} مورد)
                 </h2>
                 <p className="text-xs text-zinc-500">
-                  بازه فعال: {activeRange.startJalali} تا {activeRange.endJalali}
+                  بازه فعال: {activeRange.startJalali} تا {activeRange.endJalali} — امکان ویرایش و حذف تسک‌ها (و حذف همزمان از نمودار)
                 </p>
               </div>
               <select
@@ -466,6 +532,18 @@ export default function SupportPortalPage() {
                 ))}
               </select>
             </div>
+
+            {historyMsg && (
+              <div
+                className={`mb-4 rounded-xl border px-3.5 py-2.5 text-xs font-bold ${
+                  historyMsg.type === "ok"
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : "border-red-500/40 bg-red-500/10 text-red-500"
+                }`}
+              >
+                {historyMsg.text}
+              </div>
+            )}
 
             {myActivities.length === 0 ? (
               <p className="py-10 text-center text-sm text-zinc-500">
@@ -483,48 +561,95 @@ export default function SupportPortalPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-                    {myActivities.map((act) => (
-                      <tr key={act.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
-                        <td className="whitespace-nowrap py-3 pl-3 font-mono text-[11px] text-zinc-500">
-                          {act.jalali_date} — {act.tehran_time}
-                        </td>
-                        <td className="whitespace-nowrap py-3 pl-3">
-                          <span
-                            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-bold"
-                            style={{
-                              backgroundColor: `${CATEGORY_MAP[act.category as ActivityCategory]?.color}20`,
-                              color: CATEGORY_MAP[act.category as ActivityCategory]?.color,
-                            }}
-                          >
-                            {CATEGORY_MAP[act.category as ActivityCategory]?.shortLabel}
-                          </span>
-                        </td>
-                        <td className="py-3 pl-3 text-zinc-800 dark:text-zinc-200">
-                          {formatPayloadSummary(
-                            act.category as ActivityCategory,
-                            act.payload || {},
-                            Number(act.numeric_value || 1)
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap py-3">
-                          {act.category === "goftino" && (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleGoftinoStatus(act)}
-                              className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
-                                act.payload?.status === "در دست پیگیری"
-                                  ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
-                                  : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                              }`}
+                    {myActivities.map((act) => {
+                      const isCall = CALL_CATEGORIES.has(act.category);
+                      return (
+                        <tr key={act.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
+                          <td className="whitespace-nowrap py-3 pl-3 font-mono text-[11px] text-zinc-500">
+                            {act.jalali_date} — {act.tehran_time}
+                          </td>
+                          <td className="whitespace-nowrap py-3 pl-3">
+                            <span
+                              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-bold"
+                              style={{
+                                backgroundColor: `${CATEGORY_MAP[act.category as ActivityCategory]?.color}20`,
+                                color: CATEGORY_MAP[act.category as ActivityCategory]?.color,
+                              }}
                             >
-                              {act.payload?.status === "در دست پیگیری"
-                                ? "تبدیل به کامل شده"
-                                : "کامل شده ✓"}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                              {CATEGORY_MAP[act.category as ActivityCategory]?.shortLabel}
+                            </span>
+                          </td>
+                          <td className="py-3 pl-3 text-zinc-800 dark:text-zinc-200">
+                            <div>
+                              {formatPayloadSummary(
+                                act.category as ActivityCategory,
+                                act.payload || {},
+                                Number(act.numeric_value || 1)
+                              )}
+                            </div>
+                            {act.has_image && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxActivity(act)}
+                                className="mt-1 inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-600 hover:bg-sky-500/25 dark:text-sky-400"
+                              >
+                                <ImageIcon className="h-3 w-3" />
+                                مشاهده عکس پیوست
+                              </button>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {act.category === "goftino" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleGoftinoStatus(act)}
+                                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                                    act.payload?.status === "در دست پیگیری"
+                                      ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
+                                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                  }`}
+                                >
+                                  {act.payload?.status === "در دست پیگیری"
+                                    ? "تبدیل به کامل شده"
+                                    : "کامل شده ✓"}
+                                </button>
+                              )}
+
+                              {isCall ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setTab("call_list")}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1 text-[11px] font-bold text-sky-600 hover:bg-sky-500/25 dark:text-sky-400"
+                                >
+                                  <PhoneCall className="h-3 w-3" />
+                                  مدیریت در لیست تماس
+                                </button>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingActivity(act)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2.5 py-1 text-[11px] font-bold hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                    ویرایش
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteActivity(act)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-red-500/10 px-2.5 py-1 text-[11px] font-bold text-red-500 hover:bg-red-500/20"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    حذف
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -584,6 +709,29 @@ export default function SupportPortalPage() {
           </div>
         )}
       </main>
+
+      {editingActivity && (
+        <ActivityEditModal
+          activity={editingActivity}
+          scope="agent"
+          onClose={() => setEditingActivity(null)}
+          onSaved={async () => {
+            setHistoryMsg({ type: "ok", text: "تغییرات تسک با موفقیت ذخیره شد." });
+            await refreshAll(true);
+            broadcastLiveUpdate();
+          }}
+        />
+      )}
+
+      {lightboxActivity && (
+        <ImageLightbox
+          entityType="activity"
+          entityId={lightboxActivity.id}
+          scope="agent"
+          title={`تصویر پیوست — ${CATEGORY_MAP[lightboxActivity.category]?.label}`}
+          onClose={() => setLightboxActivity(null)}
+        />
+      )}
     </div>
   );
 }

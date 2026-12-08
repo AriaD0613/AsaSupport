@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSession } from "@/lib/auth";
-import { getSupabaseAdmin } from "@/lib/supabase-server";
+import {
+  deleteAttachment,
+  getSupabaseAdmin,
+  upsertAttachment,
+} from "@/lib/supabase-server";
 import { getTehranNow, normalizeDigits } from "@/lib/jalali";
 import { ActivityCategory } from "@/lib/scoring";
 
@@ -36,7 +40,7 @@ export async function PATCH(
 
     const body = await req.json();
 
-    // ۱. ثبت «تماس گرفته شد» و ثبت خودکار در فعالیت‌های روزانه پشتیبان
+    // ۱. ثبت «تماس گرفته شد» + جزئیات و عکس اختیاری -> ثبت خودکار در فعالیت‌های روزانه و نمودارها
     if (body.action === "log_call") {
       const outcome = String(body.outcome || "success");
       const category: ActivityCategory =
@@ -61,12 +65,24 @@ export async function PATCH(
       const topicOther = String(body.topic_other || "").trim();
       const duration = String(body.duration || "").trim();
       const durationOther = String(body.duration_other || "").trim();
+      const notes = String(body.notes ?? existing.details_note ?? "").trim();
+
+      const imageData = typeof body.image_data === "string" ? body.image_data.trim() : "";
+      const removeImage = body.remove_image === true;
+
+      let nextHasImage = Boolean(existing.has_image);
+      if (removeImage) {
+        nextHasImage = false;
+      } else if (imageData.startsWith("data:image/")) {
+        nextHasImage = true;
+      }
 
       const payload: Record<string, string> =
         category === "call_failed"
           ? {
               user_id: userIdOrPhone,
               outcome: "ناموفق",
+              notes,
             }
           : {
               user_id: userIdOrPhone,
@@ -75,6 +91,7 @@ export async function PATCH(
               topic_other: topic === "سایر" ? topicOther : "",
               duration,
               duration_other: duration === "سایر" ? durationOther : "",
+              notes,
             };
 
       let activityId: string | null = existing.activity_id || null;
@@ -85,6 +102,7 @@ export async function PATCH(
           .update({
             category,
             payload,
+            has_image: nextHasImage,
             updated_at: new Date().toISOString(),
           })
           .eq("id", activityId)
@@ -108,12 +126,33 @@ export async function PATCH(
             tehran_date: now.tehranDate,
             jalali_date: now.jalaliDate,
             tehran_time: now.tehranTime,
+            has_image: nextHasImage,
           })
           .select("id")
           .single();
 
         if (actErr) throw new Error(actErr.message);
         activityId = createdAct.id;
+      }
+
+      // همگام‌سازی عکس پیوست بین لیست تماس و فعالیت مرتبط
+      if (removeImage) {
+        await deleteAttachment("call_list", id);
+        if (activityId) await deleteAttachment("activity", activityId);
+      } else if (imageData.startsWith("data:image/")) {
+        await upsertAttachment("call_list", id, imageData);
+        if (activityId) await upsertAttachment("activity", activityId, imageData);
+      } else if (existing.has_image && activityId) {
+        // اگر قبلاً موقع افزودن به لیست تماس عکس آپلود شده بود، به فعالیت هم کپی کن
+        const { data: prevAtt } = await sb
+          .from("attachments")
+          .select("data_url")
+          .eq("entity_type", "call_list")
+          .eq("entity_id", id)
+          .maybeSingle();
+        if (prevAtt?.data_url) {
+          await upsertAttachment("activity", activityId, prevAtt.data_url);
+        }
       }
 
       const displayTopic =
@@ -137,6 +176,8 @@ export async function PATCH(
           call_category: category,
           call_topic: displayTopic,
           call_duration: displayDuration,
+          details_note: notes,
+          has_image: nextHasImage,
           activity_id: activityId,
           updated_at: new Date().toISOString(),
         })
@@ -148,9 +189,10 @@ export async function PATCH(
       return NextResponse.json({ ok: true, entry: updatedEntry });
     }
 
-    // ۲. برگرداندن به حالت «گرفته نشد» و حذف فعالیت مرتبط از آمار روزانه
+    // ۲. برگرداندن به حالت «تماس گرفته نشده» و حذف کامل فعالیت مرتبط از دیتابیس و نمودارها
     if (body.action === "mark_not_called") {
       if (existing.activity_id) {
+        await deleteAttachment("activity", existing.activity_id);
         await sb.from("activities").delete().eq("id", existing.activity_id);
       }
 
@@ -172,12 +214,13 @@ export async function PATCH(
       return NextResponse.json({ ok: true, entry: updatedEntry });
     }
 
-    // ۳. ویرایش عادی مشخصات ردیف لیست تماس
+    // ۳. ویرایش مشخصات ردیف لیست تماس (+ جزئیات و عکس اختیاری)
     const customerName = String(body.customer_name ?? existing.customer_name).trim();
     const phoneNumber = normalizeDigits(
       String(body.phone_number ?? existing.phone_number)
     ).trim();
     const planNote = String(body.plan_note ?? existing.plan_note).trim();
+    const detailsNote = String(body.details_note ?? existing.details_note ?? "").trim();
 
     if (!customerName || !phoneNumber || !planNote) {
       return NextResponse.json(
@@ -186,12 +229,26 @@ export async function PATCH(
       );
     }
 
+    const imageData = typeof body.image_data === "string" ? body.image_data.trim() : "";
+    let nextHasImage = Boolean(existing.has_image);
+    if (body.remove_image === true) {
+      await deleteAttachment("call_list", id);
+      if (existing.activity_id) await deleteAttachment("activity", existing.activity_id);
+      nextHasImage = false;
+    } else if (imageData.startsWith("data:image/")) {
+      await upsertAttachment("call_list", id, imageData);
+      if (existing.activity_id) await upsertAttachment("activity", existing.activity_id, imageData);
+      nextHasImage = true;
+    }
+
     const { data, error } = await sb
       .from("call_list_entries")
       .update({
         customer_name: customerName,
         phone_number: phoneNumber,
         plan_note: planNote,
+        details_note: detailsNote,
+        has_image: nextHasImage,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)
@@ -221,7 +278,7 @@ export async function DELETE(
 
     const { data: existing, error: findErr } = await sb
       .from("call_list_entries")
-      .select("id, agent_id")
+      .select("id, agent_id, activity_id")
       .eq("id", id)
       .maybeSingle();
 
@@ -236,6 +293,13 @@ export async function DELETE(
       );
     }
 
+    // اگر این ردیف قبلاً به عنوان «تماس گرفته شد» در فعالیت‌ها و نمودار ثبت شده، از آنجا هم حذف شود
+    if (existing.activity_id) {
+      await deleteAttachment("activity", existing.activity_id);
+      await sb.from("activities").delete().eq("id", existing.activity_id);
+    }
+
+    await deleteAttachment("call_list", id);
     const { error } = await sb.from("call_list_entries").delete().eq("id", id);
     if (error) throw new Error(error.message);
 

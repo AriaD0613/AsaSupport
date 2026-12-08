@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const settings = await ensureAppSettings();
 
-    const mode = searchParams.get("mode") || "activities"; // activities | ranking | call_lists
+    const mode = searchParams.get("mode") || "activities";
     const agentId = searchParams.get("agentId") || "all";
     const startJalaliInput = searchParams.get("startJalali") || settings.active_start_jalali;
     const endJalaliInput = searchParams.get("endJalali") || settings.active_end_jalali;
@@ -67,6 +67,8 @@ export async function GET(req: NextRequest) {
         "نتیجه تماس",
         "موضوع تماس",
         "طول تماس",
+        "جزئیات تکمیلی",
+        "پیوست عکس",
       ];
 
       const rows = entries.map((e, idx) => {
@@ -90,6 +92,8 @@ export async function GET(req: NextRequest) {
           outcomeLabel,
           e.call_topic || "-",
           e.call_duration || "-",
+          e.details_note || "-",
+          e.has_image ? "دارد" : "ندارد",
         ];
       });
 
@@ -107,7 +111,11 @@ export async function GET(req: NextRequest) {
 
     if (mode === "ranking") {
       const [activities, adjustments] = await Promise.all([
-        fetchAllActivitiesInRange({ startDate: startParsed.iso, endDate: endParsed.iso }),
+        fetchAllActivitiesInRange({
+          startDate: startParsed.iso,
+          endDate: endParsed.iso,
+          lightweight: true,
+        }),
         fetchAllAdjustmentsInRange({ startDate: startParsed.iso, endDate: endParsed.iso }),
       ]);
 
@@ -195,6 +203,8 @@ export async function GET(req: NextRequest) {
       "موضوع / عنوان / رمزارز",
       "وضعیت / مدت / نوع / صفحات",
       "دلیل رد / توضیحات / تاریخ ثبتی",
+      "جزئیات تکمیلی",
+      "پیوست عکس",
     ];
 
     const rows = activities.map((act, idx) => {
@@ -223,6 +233,8 @@ export async function GET(req: NextRequest) {
         topicVal || p.ticket_title || p.coin_name || "-",
         p.kyc_status || p.status || durationVal || pagesVal || tradeVal || p.amount || "-",
         p.reject_reason || p.description || p.exact_date || "-",
+        p.notes || "-",
+        act.has_image ? "دارد" : "ندارد",
       ];
     });
 

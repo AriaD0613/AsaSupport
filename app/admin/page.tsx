@@ -8,6 +8,7 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  Image as ImageIcon,
   KeyRound,
   LogOut,
   Moon,
@@ -27,6 +28,7 @@ import { ThemeToggleButton } from "@/components/ThemeProvider";
 import { LeaderboardView } from "@/components/LeaderboardView";
 import { ActivityEditModal } from "@/components/ActivityEditModal";
 import { CallListPanel } from "@/components/CallListPanel";
+import { ImageLightbox } from "@/components/ImageLightbox";
 import {
   ActivityCategory,
   ActivityRecord,
@@ -89,6 +91,7 @@ export default function AdminPanelPage() {
   const [inspectActivities, setInspectActivities] = useState<ActivityRecord[]>([]);
   const [inspectAdjustments, setInspectAdjustments] = useState<AdjustmentRow[]>([]);
   const [editingActivity, setEditingActivity] = useState<ActivityRecord | null>(null);
+  const [lightboxActivity, setLightboxActivity] = useState<ActivityRecord | null>(null);
   const [adjPoints, setAdjPoints] = useState<string>("");
   const [adjReason, setAdjReason] = useState<string>("");
 
@@ -115,6 +118,11 @@ export default function AdminPanelPage() {
   const [curAdminPass, setCurAdminPass] = useState("");
   const [nextAdminPass, setNextAdminPass] = useState("");
 
+  const liveConnectedRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const tabRef = useRef<AdminTab>(tab);
+  tabRef.current = tab;
+
   const adminHeaders = {
     "Content-Type": "application/json",
     "x-panel-scope": "admin",
@@ -126,6 +134,8 @@ export default function AdminPanelPage() {
   };
 
   const fetchCoreData = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setRefreshing(true);
     try {
       const [dashRes, agentsRes] = await Promise.all([
@@ -158,8 +168,11 @@ export default function AdminPanelPage() {
         setAgents(list);
         setSelectedAgentId((prev) => prev || list[0]?.id || "");
       }
-      setLiveTick((t) => t + 1);
+      if (tabRef.current === "call_list") {
+        setLiveTick((t) => t + 1);
+      }
     } finally {
+      inFlightRef.current = false;
       setRefreshing(false);
     }
   }, []);
@@ -244,23 +257,30 @@ export default function AdminPanelPage() {
     })();
   }, []);
 
+  // اصلاح کامل باگ کندی: اشتراک Realtime فقط یک‌بار برقرار می‌شود و هیچ لوپ قطع/وصلی ایجاد نمی‌کند
   useEffect(() => {
     if (!isAdmin) return;
-    fetchCoreData();
+    refreshRef.current();
+
     const unsub = subscribeLiveUpdates(
       () => refreshRef.current(),
-      (connected) => setLiveConnected(connected)
+      (connected) => {
+        liveConnectedRef.current = connected;
+        setLiveConnected(connected);
+      }
     );
+
     const fallback = setInterval(() => {
-      if (document.visibilityState === "visible" && !liveConnected) {
+      if (document.visibilityState === "visible" && !liveConnectedRef.current) {
         refreshRef.current();
       }
-    }, 5000);
+    }, 15000);
+
     return () => {
       unsub();
       clearInterval(fallback);
     };
-  }, [isAdmin, liveConnected, fetchCoreData]);
+  }, [isAdmin]);
 
   useEffect(() => {
     if (isAdmin && tab === "inspect" && selectedAgentId) {
@@ -389,14 +409,14 @@ export default function AdminPanelPage() {
   };
 
   const handleDeleteActivity = async (id: string) => {
-    if (!window.confirm("این فعالیت به صورت دائمی حذف شود؟")) return;
-    const res = await fetch(`/api/activities/${id}`, {
+    if (!window.confirm("این فعالیت به صورت دائمی از دیتابیس و نمودارها حذف شود؟")) return;
+    const res = await fetch(`/api/activities/${id}?scope=admin`, {
       method: "DELETE",
       credentials: "include",
       headers: { "x-panel-scope": "admin" },
     });
     if (res.ok) {
-      notify("ok", "فعالیت حذف شد.");
+      notify("ok", "فعالیت از دیتابیس و نمودارها حذف شد.");
       await Promise.all([fetchCoreData(), fetchInspectData()]);
       broadcastLiveUpdate();
     }
@@ -520,7 +540,11 @@ export default function AdminPanelPage() {
               پنل ادمین AsaSupport
             </h1>
             <p className="mt-1 text-xs text-zinc-500">
-              رمز پیش‌فرض اولیه: <code className="rounded bg-zinc-200 px-1.5 py-0.5 font-mono dark:bg-zinc-800">admin</code> (از داخل پنل قابل تغییر است)
+              رمز پیش‌فرض اولیه:{" "}
+              <code className="rounded bg-zinc-200 px-1.5 py-0.5 font-mono dark:bg-zinc-800">
+                admin
+              </code>{" "}
+              (از داخل پنل قابل تغییر است)
             </p>
           </div>
 
@@ -573,11 +597,15 @@ export default function AdminPanelPage() {
                 مدیریت AsaSupport
               </h1>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
-                {nowInfo && <span>{nowInfo.weekdayFa} {nowInfo.jalaliVerbose}</span>}
+                {nowInfo && (
+                  <span>
+                    {nowInfo.weekdayFa} {nowInfo.jalaliVerbose}
+                  </span>
+                )}
                 <span>•</span>
                 <span className="inline-flex items-center gap-1 text-emerald-500">
                   <Radio className="h-3 w-3" />
-                  {liveConnected ? "آپدیت لحظه‌ای فعال" : "آپدیت ۵ ثانیه‌ای"}
+                  {liveConnected ? "آپدیت لحظه‌ای فعال" : "آپدیت خودکار فعال"}
                 </span>
               </div>
             </div>
@@ -849,10 +877,22 @@ export default function AdminPanelPage() {
                             </span>
                           </td>
                           <td className="py-3 pl-3 text-zinc-800 dark:text-zinc-200">
-                            {formatPayloadSummary(
-                              act.category as ActivityCategory,
-                              act.payload || {},
-                              Number(act.numeric_value || 1)
+                            <div>
+                              {formatPayloadSummary(
+                                act.category as ActivityCategory,
+                                act.payload || {},
+                                Number(act.numeric_value || 1)
+                              )}
+                            </div>
+                            {act.has_image && (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxActivity(act)}
+                                className="mt-1 inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-600 hover:bg-sky-500/25 dark:text-sky-400"
+                              >
+                                <ImageIcon className="h-3 w-3" />
+                                مشاهده عکس پیوست
+                              </button>
                             )}
                           </td>
                           <td className="whitespace-nowrap py-3">
@@ -1175,7 +1215,8 @@ export default function AdminPanelPage() {
                   className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700"
                 >
                   <Download className="h-4 w-4" />
-                  دانلود CSV ریزفعالیت‌ها ({csvAgentId === "all" ? "همه پشتیبان‌ها" : "پشتیبان انتخاب‌شده"})
+                  دانلود CSV ریزفعالیت‌ها (
+                  {csvAgentId === "all" ? "همه پشتیبان‌ها" : "پشتیبان انتخاب‌شده"})
                 </button>
 
                 <button
@@ -1227,11 +1268,21 @@ export default function AdminPanelPage() {
                           {r.totalScore.toLocaleString("fa-IR")}
                         </td>
                         <td className="py-3 pl-3">{r.autoScore.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{r.manualAdjustmentsSum.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{r.monthlyCounts.goftino.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{r.monthlyCounts.call_success.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{r.monthlyCounts.call_followup.toLocaleString("fa-IR")}</td>
-                        <td className="py-3 pl-3">{formatCapitalMillions(r.monthlyCounts.capital)}</td>
+                        <td className="py-3 pl-3">
+                          {r.manualAdjustmentsSum.toLocaleString("fa-IR")}
+                        </td>
+                        <td className="py-3 pl-3">
+                          {r.monthlyCounts.goftino.toLocaleString("fa-IR")}
+                        </td>
+                        <td className="py-3 pl-3">
+                          {r.monthlyCounts.call_success.toLocaleString("fa-IR")}
+                        </td>
+                        <td className="py-3 pl-3">
+                          {r.monthlyCounts.call_followup.toLocaleString("fa-IR")}
+                        </td>
+                        <td className="py-3 pl-3">
+                          {formatCapitalMillions(r.monthlyCounts.capital)}
+                        </td>
                         <td className="py-3">{r.totalActivitiesCount.toLocaleString("fa-IR")}</td>
                       </tr>
                     ))}
@@ -1336,12 +1387,23 @@ export default function AdminPanelPage() {
       {editingActivity && (
         <ActivityEditModal
           activity={editingActivity}
+          scope="admin"
           onClose={() => setEditingActivity(null)}
           onSaved={async () => {
             notify("ok", "تغییرات فعالیت ذخیره شد.");
             await Promise.all([fetchCoreData(), fetchInspectData()]);
             broadcastLiveUpdate();
           }}
+        />
+      )}
+
+      {lightboxActivity && (
+        <ImageLightbox
+          entityType="activity"
+          entityId={lightboxActivity.id}
+          scope="admin"
+          title={`تصویر پیوست — ${CATEGORY_MAP[lightboxActivity.category]?.label}`}
+          onClose={() => setLightboxActivity(null)}
         />
       )}
     </div>

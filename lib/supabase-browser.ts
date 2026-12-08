@@ -14,7 +14,7 @@ export function getSupabaseBrowser(): SupabaseClient | null {
   if (!url || !anonKey) return null;
 
   browserClient = createClient(url, anonKey, {
-    auth: { persistSession: false },
+    auth: { persistSession: false, autoRefreshToken: false },
   });
   return browserClient;
 }
@@ -29,22 +29,35 @@ export function subscribeLiveUpdates(
     return () => {};
   }
 
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+
+  const channelName = "asasupport-live-sync";
   const channel = client
-    .channel("asasupport-live-sync", {
+    .channel(channelName, {
       config: { broadcast: { self: false } },
     })
     .on("broadcast", { event: "refresh" }, () => {
-      onRefresh();
+      if (disposed) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (!disposed) onRefresh();
+      }, 650);
     })
     .subscribe((status) => {
+      if (disposed) return;
       onStatusChange?.(status === "SUBSCRIBED");
     });
 
   liveChannel = channel;
 
   return () => {
-    client.removeChannel(channel);
+    disposed = true;
+    if (debounceTimer) clearTimeout(debounceTimer);
     if (liveChannel === channel) liveChannel = null;
+    try {
+      client.removeChannel(channel);
+    } catch {}
   };
 }
 
@@ -56,21 +69,7 @@ export async function broadcastLiveUpdate() {
         event: "refresh",
         payload: { ts: Date.now() },
       });
-      return;
     }
-    const client = getSupabaseBrowser();
-    if (!client) return;
-    const temp = client.channel("asasupport-live-sync");
-    temp.subscribe(async (status) => {
-      if (status === "SUBSCRIBED") {
-        await temp.send({
-          type: "broadcast",
-          event: "refresh",
-          payload: { ts: Date.now() },
-        });
-        client.removeChannel(temp);
-      }
-    });
   } catch {
     // خطای شبکه در broadcast نباید عملیات کاربر را مختل کند
   }

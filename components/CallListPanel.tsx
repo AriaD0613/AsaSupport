@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Download,
   Edit3,
+  Image as ImageIcon,
   Phone,
   PhoneCall,
   PhoneOff,
@@ -19,7 +20,10 @@ import {
   X,
 } from "lucide-react";
 import { CALL_DURATIONS, CALL_TOPICS } from "@/lib/form-options";
+import { AgentPerformanceSummary, TIER_UI } from "@/lib/scoring";
 import { broadcastLiveUpdate } from "@/lib/supabase-browser";
+import { ImagePickerField } from "./ImagePickerField";
+import { ImageLightbox } from "./ImageLightbox";
 
 export interface CallListItem {
   id: string;
@@ -29,6 +33,7 @@ export interface CallListItem {
   customer_name: string;
   phone_number: string;
   plan_note: string;
+  details_note?: string;
   tehran_date: string;
   jalali_date: string;
   tehran_time: string;
@@ -36,6 +41,7 @@ export interface CallListItem {
   call_category?: string | null;
   call_topic?: string | null;
   call_duration?: string | null;
+  has_image?: boolean;
   activity_id?: string | null;
 }
 
@@ -48,15 +54,17 @@ interface AgentOption {
 interface CallListPanelProps {
   scope: "agent" | "admin";
   currentAgentId?: string;
+  mySummary?: AgentPerformanceSummary | null;
   refreshSignal?: number;
   onActivityChanged?: () => Promise<void>;
 }
 
-const CALL_LIST_DRAFT_KEY = "asasupport_call_list_draft_v1";
+const CALL_LIST_DRAFT_KEY = "asasupport_call_list_draft_v4";
 
 export function CallListPanel({
   scope,
   currentAgentId,
+  mySummary,
   refreshSignal = 0,
   onActivityChanged,
 }: CallListPanelProps) {
@@ -71,6 +79,8 @@ export function CallListPanel({
   const [customerName, setCustomerName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [planNote, setPlanNote] = useState("");
+  const [detailsNote, setDetailsNote] = useState("");
+  const [addImageData, setAddImageData] = useState("");
   const [adminTargetAgentId, setAdminTargetAgentId] = useState("");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -79,12 +89,17 @@ export function CallListPanel({
   const [filterStatus, setFilterStatus] = useState<"all" | "called" | "not_called">("all");
   const [searchTerm, setSearchTerm] = useState("");
 
+  const [lightboxItem, setLightboxItem] = useState<CallListItem | null>(null);
+
   const [editingItem, setEditingItem] = useState<CallListItem | null>(null);
   const [editForm, setEditForm] = useState({
     customer_name: "",
     phone_number: "",
     plan_note: "",
+    details_note: "",
   });
+  const [editImageData, setEditImageData] = useState("");
+  const [editRemoveImage, setEditRemoveImage] = useState(false);
 
   const [callingItem, setCallingItem] = useState<CallListItem | null>(null);
   const [callSaving, setCallSaving] = useState(false);
@@ -95,6 +110,7 @@ export function CallListPanel({
     topic_other: string;
     duration: string;
     duration_other: string;
+    notes: string;
   }>({
     user_id: "",
     outcome: "success",
@@ -102,7 +118,10 @@ export function CallListPanel({
     topic_other: "",
     duration: CALL_DURATIONS[0],
     duration_other: "",
+    notes: "",
   });
+  const [callImageData, setCallImageData] = useState("");
+  const [callRemoveImage, setCallRemoveImage] = useState(false);
 
   const panelHeaders = {
     "Content-Type": "application/json",
@@ -117,11 +136,17 @@ export function CallListPanel({
         if (d.customerName) setCustomerName(d.customerName);
         if (d.phoneNumber) setPhoneNumber(d.phoneNumber);
         if (d.planNote) setPlanNote(d.planNote);
+        if (d.detailsNote) setDetailsNote(d.detailsNote);
       }
     } catch {}
   }, []);
 
-  const saveDraft = (next: { customerName: string; phoneNumber: string; planNote: string }) => {
+  const saveDraft = (next: {
+    customerName: string;
+    phoneNumber: string;
+    planNote: string;
+    detailsNote: string;
+  }) => {
     try {
       localStorage.setItem(CALL_LIST_DRAFT_KEY, JSON.stringify(next));
     } catch {}
@@ -166,6 +191,8 @@ export function CallListPanel({
           customer_name: customerName,
           phone_number: phoneNumber,
           plan_note: planNote,
+          details_note: detailsNote,
+          image_data: addImageData,
           agent_id: scope === "admin" ? adminTargetAgentId : undefined,
         }),
       });
@@ -177,10 +204,12 @@ export function CallListPanel({
       setCustomerName("");
       setPhoneNumber("");
       setPlanNote("");
-      saveDraft({ customerName: "", phoneNumber: "", planNote: "" });
+      setDetailsNote("");
+      setAddImageData("");
+      saveDraft({ customerName: "", phoneNumber: "", planNote: "", detailsNote: "" });
       setMsg({
         type: "ok",
-        text: "با موفقیت در لیست تماس روزانه ثبت شد و خودکار به لیست ماهانه اضافه گردید.",
+        text: "با حالت «تماس گرفته نشده» در لیست تماس روزانه ثبت شد. پس از برقراری تماس، دکمه «تماس گرفته شد» را روی همان ردیف بزنید.",
       });
       await fetchCallLists();
       broadcastLiveUpdate();
@@ -215,7 +244,10 @@ export function CallListPanel({
       duration_other: isKnownDur
         ? ""
         : existingDur.replace(/^سایر\s*\((.*)\)$/, "$1"),
+      notes: item.details_note || "",
     });
+    setCallImageData("");
+    setCallRemoveImage(false);
     setCallingItem(item);
   };
 
@@ -237,6 +269,9 @@ export function CallListPanel({
           topic_other: callForm.topic_other,
           duration: callForm.duration,
           duration_other: callForm.duration_other,
+          notes: callForm.notes,
+          image_data: callImageData,
+          remove_image: callRemoveImage,
         }),
       });
       const data = await res.json();
@@ -247,7 +282,7 @@ export function CallListPanel({
       setCallingItem(null);
       setMsg({
         type: "ok",
-        text: "تماس ثبت شد و به‌صورت خودکار در فعالیت‌های روزانه و نمودار شما لحاظ گردید.",
+        text: "تماس ثبت شد و به‌صورت خودکار در فعالیت‌های روزانه، نمودارها و امتیاز شما لحاظ گردید.",
       });
       await fetchCallLists();
       await onActivityChanged?.();
@@ -262,7 +297,7 @@ export function CallListPanel({
   const handleMarkNotCalled = async (item: CallListItem) => {
     if (
       !window.confirm(
-        `وضعیت تماس با «${item.customer_name}» به «گرفته نشده» برگردد و از لیست فعالیت‌های روزانه حذف شود؟`
+        `وضعیت تماس با «${item.customer_name}» به «گرفته نشده» برگردد و از نمودار و فعالیت‌های روزانه حذف شود؟`
       )
     ) {
       return;
@@ -280,7 +315,7 @@ export function CallListPanel({
     }
     setMsg({
       type: "ok",
-      text: "وضعیت به «گرفته نشده» تغییر کرد و فعالیت مرتبط از آمار روزانه برداشته شد.",
+      text: "وضعیت به «گرفته نشده» تغییر کرد و تماس از نمودار و آمار روزانه کسر شد.",
     });
     await fetchCallLists();
     await onActivityChanged?.();
@@ -294,7 +329,11 @@ export function CallListPanel({
       method: "PATCH",
       credentials: "include",
       headers: panelHeaders,
-      body: JSON.stringify(editForm),
+      body: JSON.stringify({
+        ...editForm,
+        image_data: editImageData,
+        remove_image: editRemoveImage,
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -308,15 +347,20 @@ export function CallListPanel({
   };
 
   const handleDelete = async (item: CallListItem) => {
-    if (!window.confirm(`آیا از حذف «${item.customer_name}» از لیست تماس مطمئن هستید؟`)) return;
+    const extraWarn = item.is_called
+      ? " (چون این تماس قبلاً ثبت شده، از نمودارها و امتیاز روزانه هم حذف خواهد شد)"
+      : "";
+    if (!window.confirm(`آیا از حذف «${item.customer_name}» از لیست تماس مطمئن هستید؟${extraWarn}`))
+      return;
     const res = await fetch(`/api/call-lists/${item.id}?scope=${scope}`, {
       method: "DELETE",
       credentials: "include",
       headers: { "x-panel-scope": scope },
     });
     if (res.ok) {
-      setMsg({ type: "ok", text: "از لیست تماس حذف شد." });
+      setMsg({ type: "ok", text: "از لیست تماس و نمودارها حذف شد." });
       await fetchCallLists();
+      await onActivityChanged?.();
       broadcastLiveUpdate();
     }
   };
@@ -335,6 +379,7 @@ export function CallListPanel({
       item.customer_name.toLowerCase().includes(normalizedQuery) ||
       item.phone_number.toLowerCase().includes(normalizedQuery) ||
       item.plan_note.toLowerCase().includes(normalizedQuery) ||
+      (item.details_note || "").toLowerCase().includes(normalizedQuery) ||
       item.agent_display_name.toLowerCase().includes(normalizedQuery)
     );
   });
@@ -380,21 +425,52 @@ export function CallListPanel({
     );
   };
 
+  const myDailyCalls = mySummary
+    ? mySummary.dailyCounts.call_success + mySummary.dailyCounts.call_followup
+    : 0;
+  const myMonthlyCalls = mySummary
+    ? mySummary.monthlyCounts.call_success + mySummary.monthlyCounts.call_followup
+    : 0;
+  const dailyCallTierUi = mySummary ? TIER_UI[mySummary.dailyTiers.call_success] : null;
+  const monthlyCallTierUi = mySummary ? TIER_UI[mySummary.monthlyTiers.call_success] : null;
+
   const inputCls =
     "w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-red-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100";
 
   return (
     <div className="space-y-6">
+      {/* نوار وضعیت و رده‌بندی تماس پشتیبان */}
+      {mySummary && dailyCallTierUi && monthlyCallTierUi && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-zinc-200 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="text-xs font-bold text-zinc-700 dark:text-zinc-300">
+            وضعیت تماس‌های ثبت‌شده شما (موفق + پیگیری مجدد — بیش از ۲۲ تماس در روز امتیاز روزانه آنی فعال می‌شود):
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${dailyCallTierUi.bgClass} ${dailyCallTierUi.textClass} ${dailyCallTierUi.borderClass}`}
+            >
+              امروز: {myDailyCalls.toLocaleString("fa-IR")} ({dailyCallTierUi.label})
+            </span>
+            <span
+              className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${monthlyCallTierUi.bgClass} ${monthlyCallTierUi.textClass} ${monthlyCallTierUi.borderClass}`}
+            >
+              بازه/ماه: {myMonthlyCalls.toLocaleString("fa-IR")} ({monthlyCallTierUi.label})
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* فرم افزودن به لیست تماس روزانه (همیشه با وضعیت اولیه «تماس گرفته نشده») */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Phone className="h-5 w-5 text-red-500" />
             <div>
               <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-100">
-                ثبت در لیست تماس روزانه
+                افزودن به لیست تماس روزانه (مرکز اختصاصی ثبت تماس)
               </h2>
               <p className="text-xs text-zinc-500">
-                پس از افزودن کاربر، روی همان ردیف دکمه «تماس گرفته شد» را بزنید تا نتیجه تماس (موفق/پیگیری/ناموفق + موضوع و تایم) مستقیماً در فعالیت‌های روزانه ثبت شود.
+                ابتدا کاربر با حالت «تماس گرفته نشده» اضافه می‌شود؛ سپس روی ردیف او دکمه «تماس گرفته شد» را بزنید تا نتیجه و جزئیاتش مستقیماً وارد آمار و نمودارها شود.
               </p>
             </div>
           </div>
@@ -435,7 +511,7 @@ export function CallListPanel({
                 value={customerName}
                 onChange={(e) => {
                   setCustomerName(e.target.value);
-                  saveDraft({ customerName: e.target.value, phoneNumber, planNote });
+                  saveDraft({ customerName: e.target.value, phoneNumber, planNote, detailsNote });
                 }}
                 placeholder="نام و نام خانوادگی کاربر"
                 className={inputCls}
@@ -452,7 +528,7 @@ export function CallListPanel({
                 value={phoneNumber}
                 onChange={(e) => {
                   setPhoneNumber(e.target.value);
-                  saveDraft({ customerName, phoneNumber: e.target.value, planNote });
+                  saveDraft({ customerName, phoneNumber: e.target.value, planNote, detailsNote });
                 }}
                 placeholder="09123456789"
                 className={`${inputCls} text-left font-mono`}
@@ -468,12 +544,30 @@ export function CallListPanel({
                 value={planNote}
                 onChange={(e) => {
                   setPlanNote(e.target.value);
-                  saveDraft({ customerName, phoneNumber, planNote: e.target.value });
+                  saveDraft({ customerName, phoneNumber, planNote: e.target.value, detailsNote });
                 }}
                 placeholder="مثال: معرفی طرح سرمایه‌گذاری جدید / پیگیری احراز هویت..."
                 className={inputCls}
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3.5 md:grid-cols-2 dark:border-zinc-800 dark:bg-zinc-950/50">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-zinc-600 dark:text-zinc-300">
+                جزئیات و یادداشت تکمیلی (اختیاری)
+              </label>
+              <input
+                value={detailsNote}
+                onChange={(e) => {
+                  setDetailsNote(e.target.value);
+                  saveDraft({ customerName, phoneNumber, planNote, detailsNote: e.target.value });
+                }}
+                placeholder="توضیحات اضافه در مورد این کاربر یا تماس..."
+                className={inputCls}
+              />
+            </div>
+            <ImagePickerField value={addImageData} onChange={setAddImageData} />
           </div>
 
           {msg && (
@@ -500,6 +594,7 @@ export function CallListPanel({
         </form>
       </div>
 
+      {/* جدول مشترک لیست تماس روزانه و ماهانه */}
       <div className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -570,7 +665,7 @@ export function CallListPanel({
             <input
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="جستجو بر اساس اسم کاربر، شماره تماس، برنامه یا نام پشتیبان..."
+              placeholder="جستجو بر اساس اسم کاربر، شماره تماس، برنامه، جزئیات یا نام پشتیبان..."
               className={`${inputCls} pr-9`}
             />
           </div>
@@ -613,7 +708,7 @@ export function CallListPanel({
                   <th className="py-2.5 pl-3">پشتیبان</th>
                   <th className="py-2.5 pl-3">اسم کاربر</th>
                   <th className="py-2.5 pl-3">شماره تماس</th>
-                  <th className="py-2.5 pl-3">برنامه</th>
+                  <th className="py-2.5 pl-3">برنامه و جزئیات</th>
                   <th className="py-2.5 pl-3">وضعیت تماس</th>
                   <th className="py-2.5 pl-3">تاریخ و ساعت</th>
                   <th className="py-2.5">عملیات</th>
@@ -640,8 +735,23 @@ export function CallListPanel({
                       >
                         {item.phone_number}
                       </td>
-                      <td className="min-w-[180px] py-3 pl-3 text-zinc-700 dark:text-zinc-300">
-                        {item.plan_note}
+                      <td className="min-w-[200px] py-3 pl-3">
+                        <div className="text-zinc-800 dark:text-zinc-200">{item.plan_note}</div>
+                        {item.details_note && (
+                          <div className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+                            جزئیات: {item.details_note}
+                          </div>
+                        )}
+                        {item.has_image && (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxItem(item)}
+                            className="mt-1 inline-flex items-center gap-1 rounded-md bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-600 hover:bg-sky-500/25 dark:text-sky-400"
+                          >
+                            <ImageIcon className="h-3 w-3" />
+                            مشاهده عکس
+                          </button>
+                        )}
                       </td>
                       <td className="whitespace-nowrap py-3 pl-3">
                         {renderCallStatusBadge(item)}
@@ -674,7 +784,7 @@ export function CallListPanel({
                                 <button
                                   type="button"
                                   onClick={() => handleMarkNotCalled(item)}
-                                  title="تغییر به تماس گرفته نشده و حذف از فعالیت‌های روزانه"
+                                  title="برگرداندن به گرفته نشده و کسر از نمودارها"
                                   className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-bold text-amber-600 hover:bg-amber-500/20 dark:text-amber-400"
                                 >
                                   <RotateCcw className="h-3 w-3" />
@@ -690,8 +800,12 @@ export function CallListPanel({
                                   customer_name: item.customer_name,
                                   phone_number: item.phone_number,
                                   plan_note: item.plan_note,
+                                  details_note: item.details_note || "",
                                 });
+                                setEditImageData("");
+                                setEditRemoveImage(false);
                               }}
+                              title="ویرایش مشخصات"
                               className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-bold hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800"
                             >
                               <Edit3 className="h-3 w-3" />
@@ -699,6 +813,7 @@ export function CallListPanel({
                             <button
                               type="button"
                               onClick={() => handleDelete(item)}
+                              title="حذف کامل از لیست و نمودار"
                               className="inline-flex items-center gap-1 rounded-lg bg-red-500/10 px-2 py-1 text-[11px] font-bold text-red-500 hover:bg-red-500/20"
                             >
                               <Trash2 className="h-3 w-3" />
@@ -717,11 +832,12 @@ export function CallListPanel({
         )}
       </div>
 
+      {/* مودال ثبت نتیجه تماس + جزئیات و عکس اختیاری */}
       {callingItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <form
             onSubmit={handleLogCallSubmit}
-            className="w-full max-w-lg space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
+            className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
           >
             <div className="flex items-center justify-between border-b border-zinc-200 pb-3 dark:border-zinc-800">
               <div>
@@ -729,7 +845,7 @@ export function CallListPanel({
                   ثبت تماس — {callingItem.customer_name}
                 </h3>
                 <p className="text-[11px] text-zinc-500">
-                  به‌صورت خودکار در لیست فعالیت‌های روزانه و نمودارهای شما ثبت می‌شود.
+                  به‌صورت خودکار در لیست فعالیت‌های روزانه، نمودارها و امتیاز شما ثبت می‌شود.
                 </p>
               </div>
               <button
@@ -849,6 +965,28 @@ export function CallListPanel({
               </div>
             )}
 
+            <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950/50">
+              <div>
+                <label className="mb-1 block text-xs font-bold">جزئیات و نتیجه مکالمه (اختیاری)</label>
+                <textarea
+                  rows={2}
+                  value={callForm.notes}
+                  onChange={(e) => setCallForm((p) => ({ ...p, notes: e.target.value }))}
+                  placeholder="خلاصه صحبت‌ها یا نکات پیگیری بعدی..."
+                  className={inputCls}
+                />
+              </div>
+              <ImagePickerField
+                value={callImageData}
+                onChange={(url) => {
+                  setCallImageData(url);
+                  if (url) setCallRemoveImage(false);
+                }}
+                existingHasImage={Boolean(callingItem.has_image) && !callRemoveImage}
+                onRemoveExisting={() => setCallRemoveImage(true)}
+              />
+            </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -870,11 +1008,12 @@ export function CallListPanel({
         </div>
       )}
 
+      {/* مودال ویرایش مشخصات ردیف */}
       {editingItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <form
             onSubmit={handleSaveEdit}
-            className="w-full max-w-md space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+            className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
           >
             <div className="flex items-center justify-between border-b border-zinc-200 pb-3 dark:border-zinc-800">
               <h3 className="text-sm font-extrabold">ویرایش مورد لیست تماس</h3>
@@ -909,12 +1048,30 @@ export function CallListPanel({
               <label className="mb-1 block text-xs font-bold">برنامه‌ای که برای کاربر دارید</label>
               <textarea
                 required
-                rows={3}
+                rows={2}
                 value={editForm.plan_note}
                 onChange={(e) => setEditForm((p) => ({ ...p, plan_note: e.target.value }))}
                 className={inputCls}
               />
             </div>
+            <div>
+              <label className="mb-1 block text-xs font-bold">جزئیات تکمیلی (اختیاری)</label>
+              <textarea
+                rows={2}
+                value={editForm.details_note}
+                onChange={(e) => setEditForm((p) => ({ ...p, details_note: e.target.value }))}
+                className={inputCls}
+              />
+            </div>
+            <ImagePickerField
+              value={editImageData}
+              onChange={(url) => {
+                setEditImageData(url);
+                if (url) setEditRemoveImage(false);
+              }}
+              existingHasImage={Boolean(editingItem.has_image) && !editRemoveImage}
+              onRemoveExisting={() => setEditRemoveImage(true)}
+            />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -933,6 +1090,16 @@ export function CallListPanel({
             </div>
           </form>
         </div>
+      )}
+
+      {lightboxItem && (
+        <ImageLightbox
+          entityType="call_list"
+          entityId={lightboxItem.id}
+          scope={scope}
+          title={`تصویر پیوست — ${lightboxItem.customer_name}`}
+          onClose={() => setLightboxItem(null)}
+        />
       )}
     </div>
   );

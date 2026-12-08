@@ -3,6 +3,7 @@ import { ensureAppSettings, getSession } from "@/lib/auth";
 import {
   fetchAllCallListEntriesInRange,
   getSupabaseAdmin,
+  upsertAttachment,
 } from "@/lib/supabase-server";
 import { getTehranNow, normalizeDigits, parseJalaliToIso } from "@/lib/jalali";
 
@@ -101,6 +102,7 @@ export async function POST(req: NextRequest) {
     const customerName = String(body.customer_name || "").trim();
     const phoneNumber = normalizeDigits(String(body.phone_number || "")).trim();
     const planNote = String(body.plan_note || "").trim();
+    const detailsNote = String(body.details_note || "").trim();
 
     if (!customerName || !phoneNumber || !planNote) {
       return NextResponse.json(
@@ -121,6 +123,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "حساب پشتیبان نامعتبر است." }, { status: 401 });
     }
 
+    const imageData = typeof body.image_data === "string" ? body.image_data.trim() : "";
+    const hasImage = imageData.startsWith("data:image/");
+
     const now = getTehranNow();
     const sb = getSupabaseAdmin();
 
@@ -131,6 +136,9 @@ export async function POST(req: NextRequest) {
         customer_name: customerName,
         phone_number: phoneNumber,
         plan_note: planNote,
+        details_note: detailsNote,
+        is_called: false,
+        has_image: hasImage,
         tehran_date: now.tehranDate,
         jalali_date: now.jalaliDate,
         tehran_time: now.tehranTime,
@@ -139,6 +147,10 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (error) throw new Error(error.message);
+
+    if (hasImage && data?.id) {
+      await upsertAttachment("call_list", data.id, imageData);
+    }
 
     return NextResponse.json({ ok: true, entry: data });
   } catch (err: unknown) {
